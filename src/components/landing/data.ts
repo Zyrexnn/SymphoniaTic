@@ -97,6 +97,8 @@ export interface OrderRecord {
   tickets?: TicketItem[];
   status: string;
   paymentMethod: string;
+  paymentAccount?: string;
+  paymentAccountHolder?: string;
   createdAt: string;
   userId?: string;
   openGate?: string;
@@ -186,9 +188,23 @@ export interface UserRecord {
   phone?: string;
   role: 'USER' | 'ADMIN' | 'SUPER_ADMIN' | 'PETUGAS';
   isVerified: boolean;
+  defaultRefundBank?: string;
+  defaultRefundAccount?: string;
+  defaultRefundHolder?: string;
   createdAt: string;
   updatedAt: string;
 }
+
+import type { PaymentMethodCode, PaymentMethodOption } from '@/lib/paymentUtils';
+export {
+  PAYMENT_METHODS,
+  isEWalletPaymentMethod,
+  formatPaymentMethodLabel,
+  defaultBankNameFromPaymentMethod,
+  maskPaymentAccount,
+  generateDummyVANumber,
+} from '@/lib/paymentUtils';
+export type { PaymentMethodCode, PaymentMethodOption };
 
 export interface AuthResponseData {
   token: string;
@@ -629,6 +645,9 @@ export const createOrderAPI = async (payload: {
   promoCode?: string;
   seatNumbers?: string[];
   attendeeNames?: string[];
+  paymentMethod: PaymentMethodCode;
+  paymentAccount?: string;
+  paymentAccountHolder?: string;
 }) => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const userToken = getUserToken();
@@ -873,6 +892,8 @@ export const fetchAdminOrdersAPI = async (search = '', status = '') => {
         tickets: Array.isArray(o.tickets) ? o.tickets : undefined,
         status: String(o.status || 'VERIFIED'),
         paymentMethod: String(o.paymentMethod || 'SANDBOX_PAYMENT'),
+        paymentAccount: o.paymentAccount ? String(o.paymentAccount) : '',
+        paymentAccountHolder: o.paymentAccountHolder ? String(o.paymentAccountHolder) : '',
         createdAt: String(o.createdAt || ''),
         openGate: o.openGate ? String(o.openGate) : '',
         eventTime: o.eventTime ? String(o.eventTime) : '',
@@ -1179,7 +1200,13 @@ export const getUserRefundsAPI = (): Promise<APIResponse<RefundRecord[]>> =>
 
 export const submitUserRefundAPI = (
   orderCode: string,
-  payload: { bankName: string; accountNumber: string; accountHolder: string; reason: string }
+  payload: {
+    bankName?: string;
+    accountNumber?: string;
+    accountHolder?: string;
+    reason: string;
+    useOriginalPaymentMethod?: boolean;
+  }
 ): Promise<APIResponse<RefundRecord>> =>
   authFetch(`/user/orders/${encodeURIComponent(orderCode)}/refund`, {
     method: 'POST',
