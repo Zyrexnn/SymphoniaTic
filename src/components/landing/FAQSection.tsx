@@ -56,7 +56,7 @@ export default function FAQSection() {
 
       <section className="relative overflow-hidden bg-[#141413] text-[#F4F3EF]">
         <img
-          src="/poster_2.jpg"
+          src="/images/concerts/viva-la-vida.jpg"
           alt="Pertunjukan orkestra klasik di gedung konser"
           loading="lazy"
           className="absolute inset-0 h-full w-full object-cover brightness-[0.35]"

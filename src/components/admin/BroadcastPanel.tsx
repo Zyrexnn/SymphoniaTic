@@ -432,7 +432,7 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
               <div>
                 <span className="font-semibold text-foreground">Target: </span>
                 {SCOPE_LABELS[targetScope]}
-                {needsEvent && selectedEvent ? ` — ${selectedEvent.title}` : ''}
+                {needsEvent && selectedEvent ? `: ${selectedEvent.title}` : ''}
               </div>
             </div>
 

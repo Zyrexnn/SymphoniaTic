@@ -8,7 +8,11 @@ import { formatIDR } from './data';
 import type { EventItem } from './data';
 import { parseDate } from './Sections';
 
-const FALLBACK_POSTERS = ['/poster_1.jpg', '/poster_2.jpg', '/poster_3.jpg'];
+const FALLBACK_POSTERS = [
+  '/images/concerts/symphony-no-5.jpg',
+  '/images/concerts/viva-la-vida.jpg',
+  '/images/concerts/winner-takes-it-all.jpg',
+];
 
 export const getFallbackPoster = (id?: string | number): string => {
   const num = typeof id === 'number' ? id : String(id || '').split('').reduce((a, c) => a + c.charCodeAt(0), 0);

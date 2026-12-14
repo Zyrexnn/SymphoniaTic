@@ -207,14 +207,14 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
               </div>
 
               <Tabs value={roleScope} onValueChange={handleRoleScopeChange} className="pt-1">
-                <TabsList className="grid w-full grid-cols-3 h-11 p-1">
-                  <TabsTrigger value="SUPER_ADMIN" className="min-h-[36px] text-[11px] font-bold uppercase tracking-wider">
+                <TabsList className="grid w-full grid-cols-3 h-auto min-h-[44px] p-1">
+                  <TabsTrigger value="SUPER_ADMIN" className="min-h-[44px] text-[11px] font-bold uppercase tracking-wider">
                     Super Admin
                   </TabsTrigger>
-                  <TabsTrigger value="ADMIN" className="min-h-[36px] text-[11px] font-bold uppercase tracking-wider">
+                  <TabsTrigger value="ADMIN" className="min-h-[44px] text-[11px] font-bold uppercase tracking-wider">
                     Admin
                   </TabsTrigger>
-                  <TabsTrigger value="PETUGAS" className="min-h-[36px] text-[11px] font-bold uppercase tracking-wider">
+                  <TabsTrigger value="PETUGAS" className="min-h-[44px] text-[11px] font-bold uppercase tracking-wider">
                     Petugas
                   </TabsTrigger>
                 </TabsList>

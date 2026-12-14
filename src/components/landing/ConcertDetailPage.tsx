@@ -119,11 +119,28 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
   }, [loadEvent]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.hash === '#syarat-ketentuan') {
+    if (typeof window === 'undefined') return;
+    const validHashes = new Set([
+      'pilih-tiket',
+      'catatan-program',
+      'di-atas-panggung',
+      'rangkaian-acara',
+      'lokasi-denah',
+      'syarat-ketentuan',
+      'pertunjukan-lainnya',
+    ]);
+    const syncSectionFromHash = () => {
+      const hash = window.location.hash.replace('#', '');
+      if (!hash || !validHashes.has(hash)) return;
+      setActiveSection(hash);
       setTimeout(() => {
-        document.getElementById('syarat-ketentuan')?.scrollIntoView({ behavior: 'smooth' });
+        const targetEl = document.getElementById(hash) || document.getElementById('concert-tabs');
+        targetEl?.scrollIntoView({ behavior: 'smooth' });
       }, 250);
-    }
+    };
+    syncSectionFromHash();
+    window.addEventListener('hashchange', syncSectionFromHash);
+    return () => window.removeEventListener('hashchange', syncSectionFromHash);
   }, [loading]);
 
   const categories = event?.categories || [];

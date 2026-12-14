@@ -227,11 +227,11 @@ function RegisterFormInner() {
             </form>
           )}
 
-          <div className="mt-10 pt-6 border-t border-[#DFDDD6] text-sm text-[#52514D]">
-            Sudah punya akun?{' '}
+          <div className="mt-10 pt-6 border-t border-[#DFDDD6] text-sm text-[#52514D] flex flex-wrap items-center gap-1">
+            <span>Sudah punya akun?</span>
             <a
               href={loginHref}
-              className="text-[#141413] underline underline-offset-4 hover:bg-[#D4FF2A] px-1 font-bold"
+              className="text-[#141413] underline underline-offset-4 hover:bg-[#D4FF2A] px-1.5 min-h-[44px] inline-flex items-center font-bold"
             >
               Masuk di sini
             </a>

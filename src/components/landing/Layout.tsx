@@ -142,7 +142,7 @@ export const Hero: React.FC<HeroProps> = ({ featuredEvent, isLoading = false, on
               </span>
               <a
                 href="/events"
-                className="text-[11px] font-bold uppercase tracking-wider text-[#D4FF2A] hover:underline"
+                className="min-h-[44px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#D4FF2A] hover:underline"
               >
                 Semua Jadwal
               </a>

@@ -136,6 +136,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ metrics, eventsCount = 0 }
                       strokeWidth={2.25}
                       fillOpacity={1}
                       fill="url(#playbillRevFill)"
+                      isAnimationActive={false}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -177,6 +178,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ metrics, eventsCount = 0 }
                         outerRadius={76}
                         paddingAngle={3}
                         dataKey="value"
+                        isAnimationActive={false}
                       >
                         {categoryData.map((entry, index) => (
                           <Cell
@@ -238,9 +240,9 @@ const KPIWidget: React.FC<{
   accent?: boolean;
 }> = ({ label, value, subtext, icon: Icon, accent = false }) => (
   <Card className="transition-colors hover:border-border-strong">
-    <CardContent className="p-5 sm:p-6">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <span className="text-xs font-semibold text-muted-foreground tracking-wider uppercase truncate">
+    <CardContent className="p-5 sm:p-5">
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <span className="text-[11px] font-semibold text-muted-foreground tracking-wider uppercase leading-snug">
           {label}
         </span>
         <div
@@ -253,10 +255,10 @@ const KPIWidget: React.FC<{
           <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
         </div>
       </div>
-      <div className="font-display text-3xl sm:text-[32px] font-semibold text-card-foreground tracking-tight leading-none mb-2 tabular-nums truncate">
+      <div className="font-display text-2xl xl:text-[26px] font-semibold text-card-foreground tracking-tight leading-tight mb-2 tabular-nums break-words">
         {value}
       </div>
-      <p className="text-xs font-normal text-muted-foreground m-0 truncate">{subtext}</p>
+      <p className="text-xs font-normal text-muted-foreground m-0">{subtext}</p>
     </CardContent>
   </Card>
 );

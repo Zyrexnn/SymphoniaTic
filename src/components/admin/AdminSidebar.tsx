@@ -104,7 +104,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     if (id === 'REFUNDS') return `${refundsCount || 0}`;
     if (id === 'STAFF') return `${staffCount || 0}`;
     if (id === 'AUDIT_LOGS') return `${auditLogsCount || 0}`;
-    if (id === 'METRICS' && totalRevenue) return formatIDR(totalRevenue);
     return '';
   };
 

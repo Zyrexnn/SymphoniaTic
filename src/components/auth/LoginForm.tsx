@@ -290,13 +290,13 @@ function LoginFormInner() {
             </form>
           )}
 
-          <div className="mt-10 pt-6 border-t border-[#DFDDD6] flex flex-col gap-3 text-sm text-[#52514D]">
-            <a href="/forgot-password" className="hover:text-[#141413] font-medium transition-colors w-fit py-1">
+          <div className="mt-10 pt-6 border-t border-[#DFDDD6] flex flex-col gap-1 text-sm text-[#52514D]">
+            <a href="/forgot-password" className="hover:text-[#141413] font-medium transition-colors w-fit min-h-[44px] inline-flex items-center">
               Lupa kata sandi?
             </a>
-            <span>
-              Belum punya akun?{' '}
-              <a href={registerHref} className="text-[#141413] underline underline-offset-4 hover:bg-[#D4FF2A] px-1 font-bold">
+            <span className="inline-flex flex-wrap items-center gap-1">
+              Belum punya akun?
+              <a href={registerHref} className="text-[#141413] underline underline-offset-4 hover:bg-[#D4FF2A] px-1.5 min-h-[44px] inline-flex items-center font-bold">
                 Daftar di sini
               </a>
             </span>

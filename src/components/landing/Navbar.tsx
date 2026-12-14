@@ -37,7 +37,7 @@ const BrandMark: React.FC<{ onDark?: boolean }> = ({ onDark = false }) => (
   <a
     href="/"
     aria-label="SymphoniaTic - Beranda"
-    className={`group inline-flex items-center gap-2.5 cursor-pointer no-underline py-1 focus-visible:outline-none focus-visible:ring-2 ${
+    className={`group inline-flex items-center gap-2.5 cursor-pointer no-underline min-h-[44px] py-1 focus-visible:outline-none focus-visible:ring-2 ${
       onDark
         ? 'focus-visible:ring-[#D4FF2A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#141413]'
         : 'focus-visible:ring-[#141413] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F4F3EF]'
