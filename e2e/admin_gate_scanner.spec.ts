@@ -47,6 +47,7 @@ test('petugas can login, enable gate bypass, check in a ticket, and see duplicat
       userName: 'Penonton Gate E2E',
       userEmail: `gate_e2e_${Date.now()}@example.com`,
       seatNumbers,
+      paymentMethod: 'BCA_VA',
     },
   });
   expect(orderRes.ok()).toBeTruthy();

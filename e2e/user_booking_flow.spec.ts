@@ -24,11 +24,18 @@ test('user can browse concerts, pick a seat, complete checkout, and open e-ticke
   await dialog.getByLabel(/Nama Lengkap/i).fill('Penonton E2E');
   await dialog.getByLabel(/Alamat Email/i).fill(uniqueEmail);
 
-  const submitButton = dialog.locator('aside button[type="submit"]:has-text("Konfirmasi Pemesanan")');
-  await expect(submitButton).toBeEnabled({ timeout: 10000 });
-  await submitButton.click();
+  await expect(dialog.getByText('5. Metode Pembayaran')).toBeVisible();
+  const proceedButton = dialog.locator('aside button[type="submit"]:has-text("Lanjut ke Pembayaran")');
+  await expect(proceedButton).toBeEnabled({ timeout: 10000 });
+  await proceedButton.click();
+
+  await expect(dialog.getByText('Mode Simulasi Sandbox')).toBeVisible({ timeout: 10000 });
+  const confirmPaymentButton = dialog.getByRole('button', { name: /Simulasikan Pembayaran Berhasil/i });
+  await expect(confirmPaymentButton).toBeEnabled({ timeout: 10000 });
+  await confirmPaymentButton.click();
 
   await expect(page.getByText('Tiket Berhasil Diterbitkan')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('BCA Virtual Account')).toBeVisible();
 
   const orderCodeEl = page.locator('[data-ticket-card="true"] span.font-mono', { hasText: /^SYM-/ }).first();
   await expect(orderCodeEl).toBeVisible();
