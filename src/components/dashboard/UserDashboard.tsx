@@ -9,6 +9,7 @@ import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
   getUserDashboardSummaryAPI, getUserOrdersAPI, getUserRefundsAPI,
   updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, formatIDR,
+  isEWalletPaymentMethod, formatPaymentMethodLabel, defaultBankNameFromPaymentMethod, maskPaymentAccount,
 } from '@/components/landing/data';
 import type { UserDashboardSummary, OrderRecord, RefundRecord, PromotionItem } from '@/components/landing/data';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
@@ -256,6 +257,16 @@ function TicketModal({ order, onClose }: { order: OrderRecord; onClose: () => vo
   );
 }
 
+const DIRECT_REFUND_BANK_PRESETS = [
+  'Bank BCA',
+  'Bank Mandiri',
+  'Bank BNI',
+  'Bank BRI',
+  'GoPay',
+  'OVO',
+  'DANA',
+];
+
 function DirectRefundModal({
   order,
   onClose,
@@ -265,9 +276,27 @@ function DirectRefundModal({
   onClose: () => void;
   onSubmitted: (message: string) => void;
 }) {
-  const [bankName, setBankName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [accountHolder, setAccountHolder] = useState(order.userName || '');
+  const { user, updateUser } = useAuth();
+  const canUseOriginalPayment =
+    isEWalletPaymentMethod(order.paymentMethod) && Boolean(order.paymentAccount?.trim());
+  const originalMethodLabel = formatPaymentMethodLabel(order.paymentMethod);
+  const originalAccountHolder = order.paymentAccountHolder?.trim() || order.userName || '';
+
+  const hasSavedDefaultRefund = Boolean(
+    user?.defaultRefundBank?.trim() && user?.defaultRefundAccount?.trim()
+  );
+
+  const [useOriginalMethod, setUseOriginalMethod] = useState<boolean>(canUseOriginalPayment);
+  const [bankName, setBankName] = useState<string>(() => {
+    if (hasSavedDefaultRefund && user?.defaultRefundBank) return user.defaultRefundBank;
+    return defaultBankNameFromPaymentMethod(order.paymentMethod) || '';
+  });
+  const [accountNumber, setAccountNumber] = useState<string>(() =>
+    hasSavedDefaultRefund && user?.defaultRefundAccount ? user.defaultRefundAccount : ''
+  );
+  const [accountHolder, setAccountHolder] = useState<string>(
+    () => (hasSavedDefaultRefund && user?.defaultRefundHolder) || order.userName || ''
+  );
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -275,19 +304,36 @@ function DirectRefundModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!bankName.trim() || !accountNumber.trim() || !accountHolder.trim()) {
-      setError('Nama bank, nomor rekening, dan nama pemilik rekening wajib diisi.');
+    if (!useOriginalMethod && (!bankName.trim() || !accountNumber.trim() || !accountHolder.trim())) {
+      setError('Nama bank atau e-wallet, nomor rekening, dan nama pemilik wajib diisi.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await submitUserRefundAPI(order.orderCode, {
-        bankName: bankName.trim(),
-        accountNumber: accountNumber.trim(),
-        accountHolder: accountHolder.trim(),
-        reason: reason.trim(),
-      });
+      const payload = useOriginalMethod
+        ? {
+            useOriginalPaymentMethod: true,
+            reason: reason.trim(),
+          }
+        : {
+            bankName: bankName.trim(),
+            accountNumber: accountNumber.trim(),
+            accountHolder: accountHolder.trim(),
+            reason: reason.trim(),
+            useOriginalPaymentMethod: false,
+          };
+      const res = await submitUserRefundAPI(order.orderCode, payload);
       if (res.success) {
+        if (user) {
+          updateUser({
+            ...user,
+            defaultRefundBank: useOriginalMethod ? originalMethodLabel : bankName.trim(),
+            defaultRefundAccount: useOriginalMethod
+              ? (order.paymentAccount || '').trim()
+              : accountNumber.trim(),
+            defaultRefundHolder: useOriginalMethod ? originalAccountHolder : accountHolder.trim(),
+          });
+        }
         onSubmitted(res.message || 'Pengajuan refund berhasil dikirim tanpa perlu verifikasi OTP tambahan.');
       } else {
         setError(res.message || 'Gagal mengajukan pengembalian dana.');
@@ -310,7 +356,7 @@ function DirectRefundModal({
       maxWidthClass="max-w-xl"
       backLabel="Batal"
     >
-      <form onSubmit={handleSubmit} className="bg-white border border-[#141413] rounded-none p-6 sm:p-8 space-y-5">
+      <form onSubmit={handleSubmit} className="bg-white border border-[#141413] rounded-none p-5 sm:p-8 space-y-5">
         <div className="p-3.5 bg-[#F4F3EF] border border-[#DFDDD6] rounded-none flex items-start gap-2.5 text-xs text-[#52514D]">
           <ShieldCheck className="w-4 h-4 text-[#156E3F] shrink-0 mt-0.5" aria-hidden="true" />
           <span>
@@ -325,32 +371,110 @@ function DirectRefundModal({
           </div>
         )}
 
-        <TextInputField
-          theme="light"
-          label="Nama Bank Tujuan"
-          required
-          placeholder="Contoh: BCA, Mandiri, BNI, BRI"
-          value={bankName}
-          onValueChange={setBankName}
-        />
+        {canUseOriginalPayment && useOriginalMethod ? (
+          <div className="p-4 sm:p-5 bg-[#F4F3EF] border border-[#141413] rounded-none space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#156E3F]">
+                Tujuan Refund Otomatis (Metode Bayar Awal)
+              </span>
+              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-[#D4FF2A] text-[#141413] border border-[#141413]">
+                1-Klik
+              </span>
+            </div>
+            <div className="space-y-1 text-sm">
+              <p className="font-bold text-[#141413] m-0">{originalMethodLabel}</p>
+              <p className="font-mono text-[#141413] font-semibold m-0 tabular-nums">
+                {order.paymentAccount}
+              </p>
+              <p className="text-xs text-[#52514D] m-0">a.n. {originalAccountHolder}</p>
+            </div>
+            <div className="pt-2 border-t border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[#52514D]">
+                Tidak perlu mengetik ulang nomor rekening.
+              </span>
+              <button
+                type="button"
+                onClick={() => setUseOriginalMethod(false)}
+                className="min-h-[36px] text-xs font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+              >
+                Gunakan rekening lain
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {canUseOriginalPayment && (
+              <div className="p-3 bg-[#F4F3EF] border border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[#52514D]">
+                  Ingin kembali ke metode awal ({originalMethodLabel} · {maskPaymentAccount(order.paymentAccount)})?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setUseOriginalMethod(true)}
+                  className="min-h-[36px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+                >
+                  Pakai Metode Awal
+                </button>
+              </div>
+            )}
 
-        <TextInputField
-          theme="light"
-          label="Nomor Rekening"
-          required
-          placeholder="Masukkan nomor rekening penerima"
-          value={accountNumber}
-          onValueChange={(val) => setAccountNumber(val.replace(/[^\d\s-]/g, ''))}
-        />
+            {!canUseOriginalPayment && hasSavedDefaultRefund && (
+              <div className="p-3 bg-[#156E3F]/10 border border-[#156E3F] text-xs text-[#141413] leading-relaxed">
+                Tujuan pengembalian dana terisi otomatis dari rekening tersimpan di akun Anda. Anda dapat langsung mengirim atau mengubahnya bila perlu.
+              </div>
+            )}
 
-        <TextInputField
-          theme="light"
-          label="Nama Pemilik Rekening"
-          required
-          placeholder="Nama sesuai buku tabungan"
-          value={accountHolder}
-          onValueChange={setAccountHolder}
-        />
+            <div className="space-y-2.5">
+              <span className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                Pilih Cepat Bank / E-Wallet
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {DIRECT_REFUND_BANK_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setBankName(preset)}
+                    className={`min-h-[44px] py-2 px-2.5 text-xs font-bold border rounded-none transition-colors ${
+                      bankName === preset
+                        ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
+                        : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <TextInputField
+              theme="light"
+              label="Nama Bank / E-Wallet Tujuan"
+              required
+              placeholder="Contoh: Bank BCA, Bank Mandiri, GoPay"
+              value={bankName}
+              onValueChange={setBankName}
+            />
+
+            <TextInputField
+              theme="light"
+              label="Nomor Rekening / Nomor HP E-Wallet"
+              required
+              placeholder="Masukkan nomor rekening penerima"
+              value={accountNumber}
+              onValueChange={(val) => setAccountNumber(val.replace(/[^\d\s-]/g, ''))}
+              className="font-mono"
+            />
+
+            <TextInputField
+              theme="light"
+              label="Nama Pemilik Rekening"
+              required
+              placeholder="Nama sesuai rekening atau akun e-wallet"
+              value={accountHolder}
+              onValueChange={setAccountHolder}
+            />
+          </div>
+        )}
 
         <TextInputField
           theme="light"
@@ -439,6 +563,8 @@ function TicketCard({
           </span>
           <span className="text-xs text-[#6E6D68] mt-0.5">
             {order.createdAt ? new Date(order.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : order.date}
+            {' · '}
+            {formatPaymentMethodLabel(order.paymentMethod)}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">

@@ -3,7 +3,7 @@ import {
   AlertCircle, CheckCircle2, Search, Clock, XCircle, ArrowRight, Info,
   KeyRound, CreditCard, User, RefreshCw, ShieldCheck,
 } from 'lucide-react';
-import { formatIDR } from '../landing/data';
+import { formatIDR, maskPaymentAccount } from '../landing/data';
 import { Header } from '../landing/Navbar';
 import { Footer } from '../landing/Footer';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
@@ -34,6 +34,15 @@ const RefundPageContent: React.FC = () => {
   const [accountNumber, setAccountNumber] = useState('');
   const [accountHolder, setAccountHolder] = useState('');
   const [reason, setReason] = useState('');
+  const [useOriginalPaymentMethod, setUseOriginalPaymentMethod] = useState(false);
+  const [paymentHint, setPaymentHint] = useState<{
+    paymentMethod?: string;
+    paymentMethodLabel?: string;
+    paymentAccount?: string;
+    paymentAccountHolder?: string;
+    defaultBankName?: string;
+    canAutoFillFromPayment?: boolean;
+  } | null>(null);
 
   const [lookupCode, setLookupCode] = useState('');
   const [lookupEmail, setLookupEmail] = useState('');
@@ -82,6 +91,32 @@ const RefundPageContent: React.FC = () => {
         throw new Error(data.message || 'Gagal memproses permohonan OTP.');
       }
 
+      const hint = data.data || {};
+      const canAutoFill = Boolean(hint.canAutoFillFromPayment && hint.paymentAccount);
+      setPaymentHint({
+        paymentMethod: hint.paymentMethod,
+        paymentMethodLabel: hint.paymentMethodLabel,
+        paymentAccount: hint.paymentAccount,
+        paymentAccountHolder: hint.paymentAccountHolder,
+        defaultBankName: hint.defaultBankName,
+        canAutoFillFromPayment: canAutoFill,
+      });
+
+      if (canAutoFill) {
+        setUseOriginalPaymentMethod(true);
+        setBankName(hint.paymentMethodLabel || hint.defaultBankName || 'GoPay');
+        setAccountNumber(String(hint.paymentAccount || ''));
+        setAccountHolder(String(hint.paymentAccountHolder || ''));
+      } else {
+        setUseOriginalPaymentMethod(false);
+        if (hint.defaultBankName) {
+          setBankName(String(hint.defaultBankName));
+        }
+        if (hint.paymentAccountHolder && !accountHolder) {
+          setAccountHolder(String(hint.paymentAccountHolder));
+        }
+      }
+
       setSuccessMsg(`Kode OTP telah dikirimkan ke email ${userEmail}. Silakan periksa inbox atau folder spam email Anda.`);
       setStep(2);
     } catch (err: any) {
@@ -106,10 +141,11 @@ const RefundPageContent: React.FC = () => {
           orderCode: orderCode.trim().toUpperCase(),
           userEmail: userEmail.trim(),
           otpCode: otpCode.trim(),
-          bankName,
-          accountNumber: accountNumber.trim(),
-          accountHolder: accountHolder.trim(),
+          bankName: useOriginalPaymentMethod ? '' : bankName,
+          accountNumber: useOriginalPaymentMethod ? '' : accountNumber.trim(),
+          accountHolder: useOriginalPaymentMethod ? '' : accountHolder.trim(),
           reason: reason.trim(),
+          useOriginalPaymentMethod,
         }),
       });
 
@@ -120,9 +156,9 @@ const RefundPageContent: React.FC = () => {
 
       setSubmittedData({
         orderCode: orderCode.trim().toUpperCase(),
-        bankName,
-        accountNumber,
-        accountHolder,
+        bankName: data.data?.bankName || bankName,
+        accountNumber: data.data?.accountNumber || accountNumber,
+        accountHolder: data.data?.accountHolder || accountHolder,
         amount: data.data?.refundAmount || 0,
         refundId: data.data?.id || '',
       });
@@ -184,14 +220,14 @@ const RefundPageContent: React.FC = () => {
         <div
           role="tablist"
           aria-label="Layanan refund tiket"
-          className="flex items-center gap-4 sm:gap-8 border-b border-[#DFDDD6] mb-8 overflow-x-auto no-scrollbar"
+          className="flex flex-wrap items-center gap-x-5 gap-y-1 sm:gap-8 border-b border-[#DFDDD6] mb-8"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'request'}
             onClick={() => { setActiveTab('request'); setErrorMsg(null); setSuccessMsg(null); }}
-            className={`min-h-[44px] text-xs font-bold uppercase tracking-[0.12em] pb-3.5 pt-2 border-b-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] text-[11px] sm:text-xs font-bold uppercase tracking-[0.06em] sm:tracking-[0.12em] pb-3.5 pt-2 border-b-2 transition-colors whitespace-nowrap ${
               activeTab === 'request'
                 ? 'text-[#141413] border-[#141413]'
                 : 'text-[#6E6D68] hover:text-[#141413] border-transparent'
@@ -204,7 +240,7 @@ const RefundPageContent: React.FC = () => {
             role="tab"
             aria-selected={activeTab === 'status'}
             onClick={() => { setActiveTab('status'); setLookupError(null); }}
-            className={`min-h-[44px] text-xs font-bold uppercase tracking-[0.12em] pb-3.5 pt-2 border-b-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] text-[11px] sm:text-xs font-bold uppercase tracking-[0.06em] sm:tracking-[0.12em] pb-3.5 pt-2 border-b-2 transition-colors whitespace-nowrap ${
               activeTab === 'status'
                 ? 'text-[#141413] border-[#141413]'
                 : 'text-[#6E6D68] hover:text-[#141413] border-transparent'
@@ -327,75 +363,135 @@ const RefundPageContent: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="space-y-3">
-                      <label htmlFor={bankInputId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
-                        Bank / E-Wallet Tujuan Pengembalian Dana <span className="text-[#C81E1E]">*</span>
-                      </label>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {BANK_PRESETS.map((bp) => (
+                    {paymentHint?.canAutoFillFromPayment && useOriginalPaymentMethod ? (
+                      <div className="p-4 sm:p-5 bg-[#F4F3EF] border border-[#141413] rounded-none space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#156E3F]">
+                            Tujuan Refund Otomatis (Sesuai Pembayaran Awal)
+                          </span>
+                          <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-[#D4FF2A] text-[#141413] border border-[#141413]">
+                            Terisi Otomatis
+                          </span>
+                        </div>
+                        <div className="space-y-1 text-sm">
+                          <p className="font-bold text-[#141413] m-0">
+                            {paymentHint.paymentMethodLabel || bankName}
+                          </p>
+                          <p className="font-mono font-semibold text-[#141413] m-0 tabular-nums">
+                            {paymentHint.paymentAccount}
+                          </p>
+                          <p className="text-xs text-[#52514D] m-0">
+                            a.n. {paymentHint.paymentAccountHolder || accountHolder}
+                          </p>
+                        </div>
+                        <div className="pt-2 border-t border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-[#52514D]">Cukup masukkan OTP 6-digit di atas untuk melanjutkan.</span>
                           <button
-                            key={bp.code}
                             type="button"
-                            onClick={() => setBankName(bp.name)}
-                            className={`min-h-[44px] py-2 px-3 text-xs font-bold border rounded-none transition-colors text-center ${
-                              bankName === bp.name
-                                ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
-                                : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
-                            }`}
+                            onClick={() => setUseOriginalPaymentMethod(false)}
+                            className="min-h-[36px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
                           >
-                            {bp.name}
+                            Gunakan rekening lain
                           </button>
-                        ))}
-                      </div>
-
-                      <input
-                        id={bankInputId}
-                        type="text"
-                        required
-                        placeholder="Atau tuliskan nama bank lain (Contoh: Bank Danamon)"
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        className={fieldInputLight}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label htmlFor={accountNoId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
-                          Nomor Rekening / E-Wallet <span className="text-[#C81E1E]">*</span>
-                        </label>
-                        <div className="relative">
-                          <CreditCard className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
-                          <input
-                            id={accountNoId}
-                            type="text"
-                            required
-                            placeholder="1234567890"
-                            value={accountNumber}
-                            onChange={(e) => setAccountNumber(e.target.value)}
-                            className={`${fieldInputLight} pl-10 font-mono`}
-                          />
                         </div>
                       </div>
+                    ) : (
+                      <>
+                        {paymentHint?.canAutoFillFromPayment && (
+                          <div className="p-3 bg-[#F4F3EF] border border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-[#52514D]">
+                              Pembayaran awal menggunakan {paymentHint.paymentMethodLabel} ({maskPaymentAccount(paymentHint.paymentAccount)}).
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setUseOriginalPaymentMethod(true)}
+                              className="min-h-[36px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+                            >
+                              Pakai Metode Awal
+                            </button>
+                          </div>
+                        )}
 
-                      <div className="space-y-1.5">
-                        <label htmlFor={accountHolderId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
-                          Nama Pemilik Rekening <span className="text-[#C81E1E]">*</span>
-                        </label>
-                        <div className="relative">
-                          <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
+                        {!paymentHint?.canAutoFillFromPayment && paymentHint?.paymentMethodLabel && (
+                          <div className="p-3 bg-[#F4F3EF] border border-[#DFDDD6] text-xs text-[#52514D] leading-relaxed">
+                            Pesanan awal dibayar melalui <strong className="text-[#141413]">{paymentHint.paymentMethodLabel}</strong>.
+                            {paymentHint.defaultBankName
+                              ? ` Bank tujuan telah dipilih otomatis ke ${paymentHint.defaultBankName}, silakan lengkapi nomor rekening Anda.`
+                              : ' Silakan lengkapi tujuan pengembalian dana Anda di bawah.'}
+                          </div>
+                        )}
+
+                        <div className="space-y-3">
+                          <label htmlFor={bankInputId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                            Bank / E-Wallet Tujuan Pengembalian Dana <span className="text-[#C81E1E]">*</span>
+                          </label>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {BANK_PRESETS.map((bp) => (
+                              <button
+                                key={bp.code}
+                                type="button"
+                                onClick={() => setBankName(bp.name)}
+                                className={`min-h-[44px] py-2 px-3 text-xs font-bold border rounded-none transition-colors text-center ${
+                                  bankName === bp.name
+                                    ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
+                                    : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
+                                }`}
+                              >
+                                {bp.name}
+                              </button>
+                            ))}
+                          </div>
+
                           <input
-                            id={accountHolderId}
+                            id={bankInputId}
                             type="text"
                             required
-                            placeholder="Nama sesuai rekening"
-                            value={accountHolder}
-                            onChange={(e) => setAccountHolder(e.target.value)}
-                            className={`${fieldInputLight} pl-10`}
+                            placeholder="Atau tuliskan nama bank lain (Contoh: Bank Danamon)"
+                            value={bankName}
+                            onChange={(e) => setBankName(e.target.value)}
+                            className={fieldInputLight}
                           />
                         </div>
-                      </div>
-                    </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label htmlFor={accountNoId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                              Nomor Rekening / E-Wallet <span className="text-[#C81E1E]">*</span>
+                            </label>
+                            <div className="relative">
+                              <CreditCard className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
+                              <input
+                                id={accountNoId}
+                                type="text"
+                                required
+                                placeholder="1234567890"
+                                value={accountNumber}
+                                onChange={(e) => setAccountNumber(e.target.value)}
+                                className={`${fieldInputLight} pl-10 font-mono`}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label htmlFor={accountHolderId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                              Nama Pemilik Rekening <span className="text-[#C81E1E]">*</span>
+                            </label>
+                            <div className="relative">
+                              <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
+                              <input
+                                id={accountHolderId}
+                                type="text"
+                                required
+                                placeholder="Nama sesuai rekening"
+                                value={accountHolder}
+                                onChange={(e) => setAccountHolder(e.target.value)}
+                                className={`${fieldInputLight} pl-10`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     <TextAreaField
                       theme="light"
