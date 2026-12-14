@@ -30,6 +30,7 @@ import {
   createOrderAPI,
   lookupTicketAPI,
   getEventSeatsAPI,
+  getUserOrdersAPI,
   validatePromoAPI,
   fetchActivePromosAPI,
   savePendingBookingDraft,
@@ -44,6 +45,7 @@ import {
 import type { EventItem, TicketCategory, OrderRecord, SeatItem, ValidatePromoResult, PromotionItem, PaymentMethodCode } from './data';
 import { useAuth } from '@/context/AuthContext';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
+import { countActiveEventTickets, computeCheckoutQuota } from '@/lib/checkoutQuota';
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
 import { TextInputField, fieldInputLight } from '@/components/ui/form-controls';
 import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
@@ -87,6 +89,7 @@ export const BookingModal: React.FC<BookingProps> = ({
   const [userName, setUserName] = useState(user?.name || '');
   const [userEmail, setUserEmail] = useState(user?.email || '');
   const [attendeeNames, setAttendeeNames] = useState<string[]>(() => initialDraft?.attendeeNames || []);
+  const [alreadyPurchasedForEvent, setAlreadyPurchasedForEvent] = useState(0);
   const [eventSeats, setEventSeats] = useState<SeatItem[]>([]);
   const [seatsLoading, setSeatsLoading] = useState(true);
   const [seatsError, setSeatsError] = useState('');
@@ -195,6 +198,29 @@ export const BookingModal: React.FC<BookingProps> = ({
   }, [user]);
 
   useEffect(() => {
+    let active = true;
+    if (!user || !event?.id) {
+      setAlreadyPurchasedForEvent(0);
+      return;
+    }
+    getUserOrdersAPI()
+      .then((res) => {
+        if (!active) return;
+        if (res?.success && Array.isArray(res.data)) {
+          setAlreadyPurchasedForEvent(countActiveEventTickets(res.data, event.id));
+        } else {
+          setAlreadyPurchasedForEvent(0);
+        }
+      })
+      .catch(() => {
+        if (active) setAlreadyPurchasedForEvent(0);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, event?.id]);
+
+  useEffect(() => {
     setAttendeeNames((prev) =>
       Array.from({ length: quantity }, (_, i) => prev[i] ?? (i === 0 ? userName : ''))
     );
@@ -222,8 +248,16 @@ export const BookingModal: React.FC<BookingProps> = ({
 
   const selectedRemaining = getRemainingQuota(selectedCat);
   const isSelectedSoldOut = selectedRemaining <= 0;
-  const userMaxLimit = user ? 4 : 2;
-  const maxAllowedTickets = Math.min(userMaxLimit, Math.max(0, selectedRemaining));
+  const {
+    userMaxLimit,
+    remainingAccountAllowance,
+    maxAllowedTickets,
+    isAccountLimitReached,
+  } = computeCheckoutQuota({
+    isAuthenticated: !!user,
+    alreadyPurchased: alreadyPurchasedForEvent,
+    categoryRemaining: selectedRemaining,
+  });
 
   useEffect(() => {
     if (maxAllowedTickets > 0 && quantity > maxAllowedTickets) {
@@ -310,6 +344,12 @@ export const BookingModal: React.FC<BookingProps> = ({
 
     if (event.isClosed) {
       setErrorMessage('Penjualan tiket untuk pertunjukan ini telah ditutup.');
+      return;
+    }
+    if (isAccountLimitReached) {
+      setErrorMessage(
+        `Anda sudah memiliki ${alreadyPurchasedForEvent} tiket aktif untuk konser ini. Batas maksimal pembelian adalah ${userMaxLimit} tiket per akun.`
+      );
       return;
     }
     if (isSelectedSoldOut || maxAllowedTickets <= 0) {
@@ -899,9 +939,13 @@ export const BookingModal: React.FC<BookingProps> = ({
                   <p className="text-xs text-[#52514D] mt-0.5 m-0">
                     {isSelectedSoldOut
                       ? 'Kategori ini sedang habis'
+                      : isAccountLimitReached
+                      ? `Anda sudah memiliki ${alreadyPurchasedForEvent} tiket aktif untuk konser ini (batas maksimal ${userMaxLimit} tiket)`
+                      : user && alreadyPurchasedForEvent > 0
+                      ? `Anda sudah memiliki ${alreadyPurchasedForEvent} tiket untuk konser ini (sisa kuota akun: ${remainingAccountAllowance} tiket)`
                       : user
-                      ? `Kuota Anggota: maksimal ${maxAllowedTickets} tiket per transaksi`
-                      : `Pembelian Tamu: maksimal ${maxAllowedTickets} tiket per transaksi`}
+                      ? `Kuota Anggota: maksimal ${userMaxLimit} tiket per konser`
+                      : `Pembelian Tamu: maksimal ${userMaxLimit} tiket per konser`}
                   </p>
                 </div>
                 <span
@@ -915,7 +959,11 @@ export const BookingModal: React.FC<BookingProps> = ({
                 </span>
               </div>
 
-              {isSelectedSoldOut ? (
+              {isAccountLimitReached ? (
+                <div className="p-3.5 bg-[#C81E1E]/10 border border-[#C81E1E] text-[#C81E1E] text-sm rounded-none">
+                  Anda sudah memiliki {alreadyPurchasedForEvent} tiket aktif untuk konser ini. Batas maksimal pembelian {userMaxLimit} tiket per akun untuk pertunjukan ini telah terpenuhi.
+                </div>
+              ) : isSelectedSoldOut ? (
                 <div className="p-3.5 bg-[#C81E1E]/10 border border-[#C81E1E] text-[#C81E1E] text-sm rounded-none">
                   Kategori kursi ini telah habis dipesan. Silakan pilih kategori lain.
                 </div>
