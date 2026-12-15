@@ -25,11 +25,27 @@ export interface CameraPose {
   target: [number, number, number];
 }
 
+export interface HallBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface BalconyJogPoint {
+  z: number;
+  xOffset: number;
+  y: number;
+}
+
 export const DEFAULT_STAGE_CX = 260;
 export const DEFAULT_STAGE_CY = 46;
 export const COORD_SCALE = 0.055;
 export const ROW_ELEVATION_STEP = 0.24;
 export const EYE_HEIGHT_ABOVE_SEAT = 1.15;
+export const MAX_ORBIT_DISTANCE = 48;
 export const STAGE_FOCUS_TARGET: [number, number, number] = [0, 2.1, -3.2];
 
 export function getRowIndex(rowLabel: string): number {
@@ -141,4 +157,82 @@ export function getZoneViewCameraPose(
   });
 
   return getSeatViewCameraPose(sorted[0]);
+}
+
+export function getOrganCameraPose(): CameraPose {
+  return {
+    position: [0, 3.6, 8.8],
+    target: [0, 6.0, -11.2],
+  };
+}
+
+export function getStageCameraPose(): CameraPose {
+  return {
+    position: [0, 3.8, 10.6],
+    target: [...STAGE_FOCUS_TARGET],
+  };
+}
+
+export function getHallPanBounds(points: ReadonlyArray<Seat3DPoint>): HallBounds {
+  let maxZ = 10;
+  for (const p of points) {
+    if (Number.isFinite(p.z3d) && p.z3d > maxZ) maxZ = p.z3d;
+  }
+  const clampedMaxZ = Math.min(Math.max(maxZ, 10), 34);
+  return {
+    minX: -9.5,
+    maxX: 9.5,
+    minY: 0.4,
+    maxY: 7.5,
+    minZ: -12.0,
+    maxZ: clampedMaxZ + 1.5,
+  };
+}
+
+export function clampTargetToBounds(
+  target: readonly [number, number, number],
+  bounds: HallBounds
+): [number, number, number] {
+  const cx = Math.min(Math.max(target[0], bounds.minX), bounds.maxX);
+  const cy = Math.min(Math.max(target[1], bounds.minY), bounds.maxY);
+  const cz = Math.min(Math.max(target[2], bounds.minZ), bounds.maxZ);
+  return [cx, cy, cz];
+}
+
+export function computeSideBalconyProfile(wallStartZ: number, backZ: number): BalconyJogPoint[] {
+  const safeBackZ = Math.max(wallStartZ + 7.5, backZ);
+  const step1Z = Math.min(wallStartZ + 3.4, safeBackZ - 2.4);
+  const step2Z = Math.min(wallStartZ + 6.2, safeBackZ - 1.0);
+  return [
+    { z: wallStartZ, xOffset: 3.15, y: 2.55 },
+    { z: step1Z, xOffset: 3.15, y: 2.85 },
+    { z: step2Z, xOffset: 2.55, y: 3.45 },
+    { z: safeBackZ, xOffset: 2.55, y: 3.45 },
+  ];
+}
+
+export function computeOrganPipeHeights(pipeCount: number): number[] {
+  if (pipeCount <= 0) return [];
+  if (pipeCount === 1) return [3.2];
+
+  const heights: number[] = [];
+  for (let i = 0; i < pipeCount; i++) {
+    const t = i / (pipeCount - 1);
+    const d = Math.abs(t - 0.5) * 2;
+    let h: number;
+    if (d < 0.14) {
+      // Center silver pipe crest rises symmetrically toward the apex
+      h = 1.85 + (1 - d / 0.14) * 1.45;
+    } else if (d < 0.58) {
+      // Inner copper span climbs outward from the center valley toward the inner towers
+      const u = (d - 0.14) / 0.44;
+      h = 1.65 + Math.pow(u, 1.15) * 2.05;
+    } else {
+      // Outer silver span dips past the inner tower then climbs steeply toward the twin outer towers
+      const u = (d - 0.58) / 0.42;
+      h = 1.9 + Math.pow(u, 1.1) * 2.45;
+    }
+    heights.push(h);
+  }
+  return heights;
 }

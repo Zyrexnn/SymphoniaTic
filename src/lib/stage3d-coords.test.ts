@@ -7,6 +7,13 @@ import {
   getBalconyCameraPose,
   getSeatViewCameraPose,
   getZoneViewCameraPose,
+  getOrganCameraPose,
+  getStageCameraPose,
+  getHallPanBounds,
+  clampTargetToBounds,
+  computeSideBalconyProfile,
+  computeOrganPipeHeights,
+  MAX_ORBIT_DISTANCE,
   STAGE_FOCUS_TARGET,
 } from './stage3d-coords.ts';
 
@@ -104,4 +111,88 @@ test('getBalconyCameraPose elevates camera behind audience facing stage', () => 
   assert.ok(pose.position[1] > 5);
   assert.ok(pose.position[2] > points[0].z3d);
   assert.ok(pose.target[2] < 0);
+});
+
+test('getOrganCameraPose frames the Casavant organ and chandelier at the apse', () => {
+  const pose = getOrganCameraPose();
+  assert.ok(pose.position.every((n) => Number.isFinite(n)));
+  assert.ok(pose.target.every((n) => Number.isFinite(n)));
+  assert.ok(pose.target[2] < -6);
+  assert.ok(pose.target[1] > 4.5);
+});
+
+test('getStageCameraPose returns symmetric stage pose aimed at stage focus target', () => {
+  const pose = getStageCameraPose();
+  assert.equal(pose.position[0], 0);
+  assert.deepEqual(pose.target, STAGE_FOCUS_TARGET);
+});
+
+test('getHallPanBounds and clampTargetToBounds keep camera targets inside hall bounds', () => {
+  const emptyBounds = getHallPanBounds([]);
+  assert.ok(emptyBounds.minX < 0 && emptyBounds.maxX > 0);
+  assert.ok(emptyBounds.minY >= 0 && emptyBounds.maxY > emptyBounds.minY);
+  assert.ok(emptyBounds.minZ < 0 && emptyBounds.maxZ > 8);
+
+  const clampedHigh = clampTargetToBounds([999, 999, 999], emptyBounds);
+  assert.deepEqual(clampedHigh, [emptyBounds.maxX, emptyBounds.maxY, emptyBounds.maxZ]);
+
+  const clampedLow = clampTargetToBounds([-999, -50, -999], emptyBounds);
+  assert.deepEqual(clampedLow, [emptyBounds.minX, emptyBounds.minY, emptyBounds.minZ]);
+
+  const clampedMid = clampTargetToBounds([1.5, 2.5, 3.5], emptyBounds);
+  assert.deepEqual(clampedMid, [1.5, 2.5, 3.5]);
+});
+
+test('computeSideBalconyProfile steps downward and jogs inward toward the choir apse', () => {
+  const profile = computeSideBalconyProfile(-1.2, 18.0);
+  assert.equal(profile.length, 4);
+  assert.equal(profile[0].z, -1.2);
+  assert.equal(profile[3].z, 18.0);
+  assert.ok(profile[0].xOffset > profile[3].xOffset);
+  assert.ok(profile[0].y < profile[3].y);
+  assert.equal(profile[3].y, 3.45);
+});
+
+test('computeOrganPipeHeights produces symmetric heights with center and outer peaks', () => {
+  const heights = computeOrganPipeHeights(45);
+  assert.equal(heights.length, 45);
+  assert.ok(heights.every((h) => Number.isFinite(h) && h > 0));
+  assert.ok(Math.abs(heights[0] - heights[44]) < 1e-6);
+  assert.ok(Math.abs(heights[10] - heights[34]) < 1e-6);
+  const centerIdx = 22;
+  const valleyIdx = 19;
+  assert.ok(heights[centerIdx] > heights[valleyIdx]);
+  assert.ok(heights[0] > heights[valleyIdx]);
+
+  assert.deepEqual(computeOrganPipeHeights(0), []);
+  assert.equal(computeOrganPipeHeights(1).length, 1);
+});
+
+test('all camera presets stay inside hall pan bounds and within MAX_ORBIT_DISTANCE', () => {
+  const largeHallSeats = projectSeatsTo3D([
+    { seatCode: 'A-1', rowLabel: 'A', seatNumber: 1, x: 62, y: 126, categoryId: 'vip', status: 'AVAILABLE' },
+    { seatCode: 'R10-14', rowLabel: 'R10', seatNumber: 14, x: 458, y: 980, categoryId: 'balc', status: 'AVAILABLE' },
+  ]);
+  const bounds = getHallPanBounds(largeHallSeats);
+
+  const presets = [
+    getOverviewCameraPose(largeHallSeats),
+    getBalconyCameraPose(largeHallSeats),
+    getStageCameraPose(),
+    getOrganCameraPose(),
+  ];
+
+  for (const pose of presets) {
+    assert.deepEqual(
+      clampTargetToBounds(pose.target, bounds),
+      pose.target,
+      'preset target must not be clamped by hall pan bounds'
+    );
+    const dist = Math.hypot(
+      pose.position[0] - pose.target[0],
+      pose.position[1] - pose.target[1],
+      pose.position[2] - pose.target[2]
+    );
+    assert.ok(dist <= MAX_ORBIT_DISTANCE, `preset distance ${dist} exceeds MAX_ORBIT_DISTANCE ${MAX_ORBIT_DISTANCE}`);
+  }
 });

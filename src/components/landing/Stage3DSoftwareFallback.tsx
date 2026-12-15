@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Eye, Layers, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
+import { Compass, Eye, Layers, Maximize2, Minimize2, Music, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { TicketCategory } from './data';
 import {
   getBalconyCameraPose,
+  getOrganCameraPose,
   getOverviewCameraPose,
   getSeatViewCameraPose,
+  getStageCameraPose,
   getZoneViewCameraPose,
-  STAGE_FOCUS_TARGET,
   type CameraPose,
   type Seat3DPoint,
 } from '../../lib/stage3d-coords';
 
-type CameraMode = 'overview' | 'seat' | 'stage' | 'balcony';
+type CameraMode = 'overview' | 'seat' | 'stage' | 'balcony' | 'organ';
 
 interface Stage3DSoftwareFallbackProps {
   venue: string;
@@ -188,10 +189,10 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
       return getBalconyCameraPose(projectedSeats);
     }
     if (cameraMode === 'stage') {
-      return {
-        position: [0, 3.8, 10.6],
-        target: [...STAGE_FOCUS_TARGET],
-      };
+      return getStageCameraPose();
+    }
+    if (cameraMode === 'organ') {
+      return getOrganCameraPose();
     }
     const lastSelectedCode = selectedSeats[selectedSeats.length - 1];
     if (lastSelectedCode) {
@@ -495,15 +496,20 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
       }
     }
 
-    // Dua menara pipa organ emas di kiri & kanan
-    [-4.85, 4.85].forEach((tx) => {
+    // Four organ pipe towers (outer large + inner small) plus central chandelier schematic
+    [
+      { x: -4.85, w: 0.82, top: 9.2 },
+      { x: -2.05, w: 0.44, top: 8.15 },
+      { x: 2.05, w: 0.44, top: 8.15 },
+      { x: 4.85, w: 0.82, top: 9.2 },
+    ].forEach(({ x: tx, w, top }) => {
       drawPolygon3D(
         ctx,
         [
-          { x: tx - 0.82, y: 5.4, z: -5.9 },
-          { x: tx + 0.82, y: 5.4, z: -5.9 },
-          { x: tx + 0.82, y: 9.2, z: -5.9 },
-          { x: tx - 0.82, y: 9.2, z: -5.9 },
+          { x: tx - w, y: 5.4, z: -5.9 },
+          { x: tx + w, y: 5.4, z: -5.9 },
+          { x: tx + w, y: top, z: -5.9 },
+          { x: tx - w, y: top, z: -5.9 },
         ],
         camPos,
         target,
@@ -511,15 +517,15 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
         height,
         '#D4AE5A',
         '#7A5739',
-        1.5
+        1.4
       );
       drawPolygon3D(
         ctx,
         [
-          { x: tx - 0.95, y: 9.2, z: -5.9 },
-          { x: tx + 0.95, y: 9.2, z: -5.9 },
-          { x: tx + 0.65, y: 9.85, z: -5.9 },
-          { x: tx - 0.65, y: 9.85, z: -5.9 },
+          { x: tx - w * 1.12, y: top, z: -5.9 },
+          { x: tx + w * 1.12, y: top, z: -5.9 },
+          { x: tx + w * 0.72, y: top + 0.58, z: -5.9 },
+          { x: tx - w * 0.72, y: top + 0.58, z: -5.9 },
         ],
         camPos,
         target,
@@ -530,23 +536,26 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
       );
     });
 
-    // Panel akustik tengah di depan organ
-    drawPolygon3D(
-      ctx,
-      [
-        { x: -1.85, y: 5.65, z: -5.85 },
-        { x: 1.85, y: 5.65, z: -5.85 },
-        { x: 1.85, y: 7.9, z: -5.85 },
-        { x: -1.85, y: 7.9, z: -5.85 },
-      ],
-      camPos,
-      target,
-      width,
-      height,
-      '#202226',
-      '#6E6D68',
-      1.2
-    );
+    // Grand crystal chandelier suspended over center stage
+    const chanCenter = projectPoint({ x: 0, y: 8.4, z: -2.6 }, camPos, target, width, height);
+    if (chanCenter) {
+      const r = Math.max(8, 0.72 * chanCenter.scale);
+      const chanGrad = ctx.createRadialGradient(
+        chanCenter.sx,
+        chanCenter.sy,
+        2,
+        chanCenter.sx,
+        chanCenter.sy,
+        r * 1.35
+      );
+      chanGrad.addColorStop(0, '#FFFDF2');
+      chanGrad.addColorStop(0.55, 'rgba(255, 228, 173, 0.82)');
+      chanGrad.addColorStop(1, 'rgba(255, 212, 130, 0)');
+      ctx.fillStyle = chanGrad;
+      ctx.beginPath();
+      ctx.arc(chanCenter.sx, chanCenter.sy, r * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Panggung orkestra kayu ek melengkung + garis papan parket
     const stagePts: Vec3[] = [
@@ -795,6 +804,12 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
         : `Sudut Pandang ${activeCategoryName}`,
     stage: 'Tampak Simetris Panggung',
     balcony: 'Panorama Balkon Atas',
+    organ: 'Organ Casavant & Balkon Paduan Suara',
+  };
+
+  const selectCameraMode = (mode: CameraMode) => {
+    setCameraMode(mode);
+    setOrbitOffset({ yaw: 0, pitch: 0, zoom: 1 });
   };
 
   return (
@@ -809,7 +824,7 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Pilih sudut kamera 3D">
           <button
             type="button"
-            onClick={() => setCameraMode('overview')}
+            onClick={() => selectCameraMode('overview')}
             aria-pressed={cameraMode === 'overview'}
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
               cameraMode === 'overview'
@@ -822,7 +837,7 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
           </button>
           <button
             type="button"
-            onClick={() => setCameraMode('seat')}
+            onClick={() => selectCameraMode('seat')}
             aria-pressed={cameraMode === 'seat'}
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
               cameraMode === 'seat'
@@ -839,7 +854,7 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
           </button>
           <button
             type="button"
-            onClick={() => setCameraMode('stage')}
+            onClick={() => selectCameraMode('stage')}
             aria-pressed={cameraMode === 'stage'}
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
               cameraMode === 'stage'
@@ -852,7 +867,7 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
           </button>
           <button
             type="button"
-            onClick={() => setCameraMode('balcony')}
+            onClick={() => selectCameraMode('balcony')}
             aria-pressed={cameraMode === 'balcony'}
             className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
               cameraMode === 'balcony'
@@ -862,6 +877,19 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
           >
             <Compass className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Balkon</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectCameraMode('organ')}
+            aria-pressed={cameraMode === 'organ'}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
+              cameraMode === 'organ'
+                ? 'bg-[#D4FF2A] border-[#141413] text-[#141413] font-bold'
+                : 'bg-white border-[#DFDDD6] text-[#141413] hover:border-[#141413]'
+            }`}
+          >
+            <Music className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Organ &amp; Choir</span>
           </button>
         </div>
 
@@ -905,13 +933,51 @@ export const Stage3DSoftwareFallback: React.FC<Stage3DSoftwareFallbackProps> = (
           aria-label={`Pratinjau 3D panggung orkestra ${venue}`}
         />
 
-        <div className="pointer-events-none absolute top-3 left-3 bg-[#141413]/85 border border-white/15 px-3 py-1.5 space-y-0.5">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#D4FF2A]">
+        <div className="pointer-events-none absolute top-3 left-3 bg-[#141413]/85 border border-white/15 px-3 py-1.5 space-y-0.5 max-w-[calc(100%-6.5rem)]">
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#D4FF2A] truncate">
             3D Concert Hall • {venue}
           </div>
-          <div className="text-[11px] text-[#EAE8E1] font-medium">
+          <div className="text-[11px] text-[#EAE8E1] font-medium truncate">
             {cameraModeSubtitle[cameraMode]}
           </div>
+        </div>
+
+        <div
+          className="absolute top-3 right-3 flex flex-col gap-1"
+          role="group"
+          aria-label="Kontrol zoom dan reset kamera 3D"
+        >
+          <button
+            type="button"
+            onClick={() =>
+              setOrbitOffset((prev) => ({ ...prev, zoom: Math.max(0.45, prev.zoom - 0.14) }))
+            }
+            aria-label="Perbesar tampilan 3D"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center bg-[#141413]/90 text-[#F4F3EF] hover:bg-[#D4FF2A] hover:text-[#141413] border border-white/20 rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4FF2A]"
+          >
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setOrbitOffset((prev) => ({ ...prev, zoom: Math.min(1.6, prev.zoom + 0.14) }))
+            }
+            aria-label="Perkecil tampilan 3D"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center bg-[#141413]/90 text-[#F4F3EF] hover:bg-[#D4FF2A] hover:text-[#141413] border border-white/20 rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4FF2A]"
+          >
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCameraMode('overview');
+              setOrbitOffset({ yaw: 0, pitch: 0, zoom: 1 });
+            }}
+            aria-label="Atur ulang posisi kamera 3D"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center bg-[#141413]/90 text-[#F4F3EF] hover:bg-[#D4FF2A] hover:text-[#141413] border border-white/20 rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4FF2A]"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
 
         <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-end justify-between gap-2">

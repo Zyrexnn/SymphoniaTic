@@ -5,11 +5,16 @@ export interface HallTextureSet {
   oakFloorBump: THREE.CanvasTexture;
   walnutWallMap: THREE.CanvasTexture;
   walnutWallBump: THREE.CanvasTexture;
+  verticalWoodMap: THREE.CanvasTexture;
+  verticalWoodBump: THREE.CanvasTexture;
   flutedColumnMap: THREE.CanvasTexture;
   flutedColumnBump: THREE.CanvasTexture;
   cofferedCeilingMap: THREE.CanvasTexture;
   cofferedCeilingEmissive: THREE.CanvasTexture;
+  cofferedDarkMap: THREE.CanvasTexture;
   organPipesMap: THREE.CanvasTexture;
+  composerPortraits: THREE.CanvasTexture[];
+  exitSignMap: THREE.CanvasTexture;
   velvetBump: THREE.CanvasTexture;
   dispose: () => void;
 }
@@ -153,6 +158,65 @@ function createWalnutPanelTextures(): [THREE.CanvasTexture, THREE.CanvasTexture]
   ];
 }
 
+function createVerticalWoodTextures(): [THREE.CanvasTexture, THREE.CanvasTexture] {
+  const [c, ctx] = makeCanvas(512, 512);
+  const [bc, bctx] = makeCanvas(512, 512);
+
+  ctx.fillStyle = '#5C3A22';
+  ctx.fillRect(0, 0, 512, 512);
+  bctx.fillStyle = '#888888';
+  bctx.fillRect(0, 0, 512, 512);
+
+  const panels = 16;
+  const panelW = 512 / panels;
+  for (let i = 0; i < panels; i++) {
+    const x = i * panelW;
+    const variance = ((i * 23) % 19) - 9;
+    const r = Math.min(255, Math.max(0, 108 + variance));
+    const g = Math.min(255, Math.max(0, 68 + Math.round(variance * 0.72)));
+    const b = Math.min(255, Math.max(0, 40 + Math.round(variance * 0.52)));
+
+    const grad = ctx.createLinearGradient(x, 0, x + panelW, 0);
+    grad.addColorStop(0, `rgb(${Math.max(0, r - 14)},${Math.max(0, g - 10)},${Math.max(0, b - 8)})`);
+    grad.addColorStop(0.25, `rgb(${r + 8},${g + 6},${b + 4})`);
+    grad.addColorStop(0.7, `rgb(${r},${g},${b})`);
+    grad.addColorStop(1, `rgb(${Math.max(0, r - 18)},${Math.max(0, g - 14)},${Math.max(0, b - 10)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, panelW - 1.5, 512);
+
+    // Subtle vertical grain veins along each tongue-and-groove plank
+    for (let v = 0; v < 4; v++) {
+      const gx = x + ((v + 0.5) * panelW) / 4;
+      ctx.strokeStyle = v % 2 === 0 ? 'rgba(42, 24, 12, 0.18)' : 'rgba(218, 172, 124, 0.1)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.bezierCurveTo(
+        gx + ((i + v) % 3) - 1,
+        180,
+        gx - (((i + v) % 3) - 1),
+        340,
+        gx,
+        512
+      );
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#24150B';
+    ctx.fillRect(x + panelW - 1.6, 0, 1.6, 512);
+
+    bctx.fillStyle = '#BCBCBC';
+    bctx.fillRect(x, 0, panelW - 2, 512);
+    bctx.fillStyle = '#222222';
+    bctx.fillRect(x + panelW - 2, 0, 2, 512);
+  }
+
+  return [
+    configureRepeat(new THREE.CanvasTexture(c), 4, 2, true),
+    configureRepeat(new THREE.CanvasTexture(bc), 4, 2, false),
+  ];
+}
+
 function createFlutedColumnTextures(): [THREE.CanvasTexture, THREE.CanvasTexture] {
   const [c, ctx] = makeCanvas(256, 256);
   const [bc, bctx] = makeCanvas(256, 256);
@@ -185,15 +249,17 @@ function createFlutedColumnTextures(): [THREE.CanvasTexture, THREE.CanvasTexture
   ];
 }
 
-function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasTexture] {
+function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasTexture, THREE.CanvasTexture] {
   const [c, ctx] = makeCanvas(512, 512);
   const [ec, ectx] = makeCanvas(512, 512);
+  const [dc, dctx] = makeCanvas(512, 512);
 
-  // Langit-langit coffered belah ketupat (diamond coffered) khas Aula Simfonia Jakarta
   ctx.fillStyle = '#3B281E';
   ctx.fillRect(0, 0, 512, 512);
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, 512, 512);
+  dctx.fillStyle = '#21150F';
+  dctx.fillRect(0, 0, 512, 512);
 
   const step = 128;
   for (let gy = -step; gy <= 512 + step; gy += step) {
@@ -202,7 +268,6 @@ function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasText
       const cy = gy;
       const half = step * 0.42;
 
-      // Bingkai balok kayu krem/coklat
       ctx.beginPath();
       ctx.moveTo(cx, cy - half);
       ctx.lineTo(cx + half, cy);
@@ -215,7 +280,18 @@ function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasText
       ctx.strokeStyle = '#C9B99F';
       ctx.stroke();
 
-      // Panel skylight bercahaya hangat di tengah belah ketupat
+      dctx.beginPath();
+      dctx.moveTo(cx, cy - half);
+      dctx.lineTo(cx + half, cy);
+      dctx.lineTo(cx, cy + half);
+      dctx.lineTo(cx - half, cy);
+      dctx.closePath();
+      dctx.fillStyle = '#312017';
+      dctx.fill();
+      dctx.lineWidth = 6;
+      dctx.strokeStyle = '#6B5542';
+      dctx.stroke();
+
       const inner = half * 0.62;
       ctx.beginPath();
       ctx.moveTo(cx, cy - inner);
@@ -229,6 +305,19 @@ function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasText
       lightGrad.addColorStop(1, '#B89B74');
       ctx.fillStyle = lightGrad;
       ctx.fill();
+
+      dctx.beginPath();
+      dctx.moveTo(cx, cy - inner);
+      dctx.lineTo(cx + inner, cy);
+      dctx.lineTo(cx, cy + inner);
+      dctx.lineTo(cx - inner, cy);
+      dctx.closePath();
+      const darkGrad = dctx.createRadialGradient(cx, cy, 3, cx, cy, inner);
+      darkGrad.addColorStop(0, '#4F3728');
+      darkGrad.addColorStop(0.7, '#352319');
+      darkGrad.addColorStop(1, '#1E130D');
+      dctx.fillStyle = darkGrad;
+      dctx.fill();
 
       ectx.beginPath();
       ectx.moveTo(cx, cy - inner);
@@ -248,6 +337,7 @@ function createCofferedCeilingTextures(): [THREE.CanvasTexture, THREE.CanvasText
   return [
     configureRepeat(new THREE.CanvasTexture(c), 4, 5, true),
     configureRepeat(new THREE.CanvasTexture(ec), 4, 5, true),
+    configureRepeat(new THREE.CanvasTexture(dc), 4, 5, true),
   ];
 }
 
@@ -286,12 +376,119 @@ function createVelvetBumpTexture(): THREE.CanvasTexture {
   return configureRepeat(new THREE.CanvasTexture(c), 2, 2, false);
 }
 
+function createComposerPortraitTextures(): THREE.CanvasTexture[] {
+  // Six classical bust silhouettes inspired by baroque/romantic portraits below the organ
+  const variants = [
+    { bg: '#2B2018', hair: '#DDD5C5', coat: '#1B1A1D', cravat: '#F2ECE1', wig: true, wideHair: true },
+    { bg: '#251D17', hair: '#453429', coat: '#161619', cravat: '#EDE6D8', wig: false, wideHair: false },
+    { bg: '#2F241B', hair: '#E6DFD1', coat: '#1E1B1A', cravat: '#F5EFE3', wig: true, wideHair: true },
+    { bg: '#282019', hair: '#C8BFB0', coat: '#18181C', cravat: '#EFE8DB', wig: true, wideHair: false },
+    { bg: '#241B15', hair: '#56473C', coat: '#19191E', cravat: '#ECE4D4', wig: false, wideHair: true },
+    { bg: '#2D2118', hair: '#3B2C22', coat: '#15161A', cravat: '#F0E9DC', wig: false, wideHair: false },
+  ];
+
+  return variants.map((v, idx) => {
+    const [c, ctx] = makeCanvas(128, 160);
+    const bgGrad = ctx.createRadialGradient(64, 68, 10, 64, 80, 78);
+    bgGrad.addColorStop(0, '#5C4430');
+    bgGrad.addColorStop(0.55, v.bg);
+    bgGrad.addColorStop(1, '#120C09');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 128, 160);
+
+    // Coat & shoulders
+    ctx.fillStyle = v.coat;
+    ctx.beginPath();
+    ctx.ellipse(64, 148, 48, 38, 0, Math.PI, Math.PI * 2);
+    ctx.lineTo(112, 160);
+    ctx.lineTo(16, 160);
+    ctx.closePath();
+    ctx.fill();
+
+    // White cravat / collar
+    ctx.fillStyle = v.cravat;
+    ctx.beginPath();
+    ctx.moveTo(52, 106);
+    ctx.lineTo(76, 106);
+    ctx.lineTo(70, 134);
+    ctx.lineTo(64, 140);
+    ctx.lineTo(58, 134);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hair / powdered wig back mass
+    ctx.fillStyle = v.hair;
+    ctx.beginPath();
+    ctx.ellipse(64, 67, v.wideHair ? 32 : 25, v.wig ? 34 : 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (v.wig) {
+      ctx.beginPath();
+      ctx.ellipse(42, 82, 11, 18, 0.18, 0, Math.PI * 2);
+      ctx.ellipse(86, 82, 11, 18, -0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Face in warm oil-portrait tones
+    const faceGrad = ctx.createRadialGradient(60 + (idx % 2) * 4, 64, 4, 64, 70, 24);
+    faceGrad.addColorStop(0, '#E8C5A5');
+    faceGrad.addColorStop(0.75, '#C89B76');
+    faceGrad.addColorStop(1, '#8D6447');
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.ellipse(64, 70, 19, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle facial shadows for depth at concert-hall viewing distance
+    ctx.fillStyle = 'rgba(42, 24, 14, 0.45)';
+    ctx.fillRect(54, 66, 6, 3);
+    ctx.fillRect(68, 66, 6, 3);
+    ctx.fillRect(61, 79, 7, 2.5);
+
+    // Oval inner vignette ring
+    ctx.strokeStyle = 'rgba(216, 178, 92, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(64, 80, 58, 72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+    return tex;
+  });
+}
+
+function createExitSignTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 64);
+  ctx.fillStyle = '#0B4D2B';
+  ctx.fillRect(0, 0, 128, 64);
+
+  ctx.strokeStyle = '#9EF2C4';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 120, 56);
+
+  ctx.fillStyle = '#E8FFF2';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('EXIT', 64, 34);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createHallTextures(): HallTextureSet {
   const [oakFloorMap, oakFloorBump] = createOakParquetTextures();
   const [walnutWallMap, walnutWallBump] = createWalnutPanelTextures();
+  const [verticalWoodMap, verticalWoodBump] = createVerticalWoodTextures();
   const [flutedColumnMap, flutedColumnBump] = createFlutedColumnTextures();
-  const [cofferedCeilingMap, cofferedCeilingEmissive] = createCofferedCeilingTextures();
+  const [cofferedCeilingMap, cofferedCeilingEmissive, cofferedDarkMap] = createCofferedCeilingTextures();
   const organPipesMap = createOrganPipesTexture();
+  const composerPortraits = createComposerPortraitTextures();
+  const exitSignMap = createExitSignTexture();
   const velvetBump = createVelvetBumpTexture();
 
   return {
@@ -299,22 +496,32 @@ export function createHallTextures(): HallTextureSet {
     oakFloorBump,
     walnutWallMap,
     walnutWallBump,
+    verticalWoodMap,
+    verticalWoodBump,
     flutedColumnMap,
     flutedColumnBump,
     cofferedCeilingMap,
     cofferedCeilingEmissive,
+    cofferedDarkMap,
     organPipesMap,
+    composerPortraits,
+    exitSignMap,
     velvetBump,
     dispose: () => {
       oakFloorMap.dispose();
       oakFloorBump.dispose();
       walnutWallMap.dispose();
       walnutWallBump.dispose();
+      verticalWoodMap.dispose();
+      verticalWoodBump.dispose();
       flutedColumnMap.dispose();
       flutedColumnBump.dispose();
       cofferedCeilingMap.dispose();
       cofferedCeilingEmissive.dispose();
+      cofferedDarkMap.dispose();
       organPipesMap.dispose();
+      composerPortraits.forEach((p) => p.dispose());
+      exitSignMap.dispose();
       velvetBump.dispose();
     },
   };
