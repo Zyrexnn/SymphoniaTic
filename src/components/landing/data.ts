@@ -195,6 +195,7 @@ export interface UserRecord {
   phone?: string;
   role: 'USER' | 'ADMIN' | 'SUPER_ADMIN' | 'PETUGAS';
   isVerified: boolean;
+  emailPromoOptOut?: boolean;
   defaultRefundBank?: string;
   defaultRefundAccount?: string;
   defaultRefundHolder?: string;
@@ -228,7 +229,8 @@ export interface UserDashboardSummary {
 export interface RefundRecord {
   id: string;
   orderCode: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  userEmail?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED' | 'WITHDRAWN';
   bankName: string;
   accountNumber: string;
   accountHolder: string;
@@ -685,6 +687,68 @@ export const simulateSandboxPaymentAPI = async (
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action }),
+  });
+  return res.json();
+};
+
+export const cancelOrderAPI = async (orderCode: string, email?: string): Promise<APIResponse<OrderRecord>> => {
+  const token = getUserToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(`${getApiBaseUrl()}/orders/${encodeURIComponent(orderCode)}/cancel`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(email ? { email } : {}),
+  });
+  return res.json();
+};
+
+export const withdrawRefundAPI = async (orderCode: string, email?: string): Promise<APIResponse<RefundRecord>> => {
+  const token = getUserToken();
+  if (token) {
+    const res = await authFetch(`/user/orders/${encodeURIComponent(orderCode)}/refund/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(email ? { email } : {}),
+    });
+    return res.json();
+  }
+  const res = await fetch(`${getApiBaseUrl()}/refunds/${encodeURIComponent(orderCode)}/withdraw`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(email ? { email } : {}),
+  });
+  return res.json();
+};
+
+export const resendETicketAPI = async (orderCode: string): Promise<APIResponse<null>> => {
+  const res = await authFetch(`/user/orders/${encodeURIComponent(orderCode)}/resend-eticket`, {
+    method: 'POST',
+  });
+  return res.json();
+};
+
+export const updateOrderAttendeesAPI = async (
+  orderCode: string,
+  attendeeNames: string[]
+): Promise<APIResponse<OrderRecord>> => {
+  const res = await authFetch(`/user/orders/${encodeURIComponent(orderCode)}/attendees`, {
+    method: 'PATCH',
+    body: JSON.stringify({ attendeeNames }),
+  });
+  return res.json();
+};
+
+export const undoCheckInAPI = async (code: string): Promise<APIResponse<OrderRecord>> => {
+  const cleanCode = normalizeTicketScanPayload(code);
+  const res = await fetch(`${getApiBaseUrl()}/admin/tickets/undo-checkin`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAdminAuthHeaders(),
+    },
+    body: JSON.stringify({ code: cleanCode }),
   });
   return res.json();
 };
@@ -1207,8 +1271,25 @@ export const resetPasswordAPI = (resetToken: string, newPassword: string): Promi
 export const getMeAPI = (): Promise<APIResponse<UserRecord>> =>
   authFetch('/auth/me').then(r => r.json());
 
-export const updateUserProfileAPI = (name: string, phone: string): Promise<APIResponse<UserRecord>> =>
-  authFetch('/user/profile', { method: 'PUT', body: JSON.stringify({ name, phone }) }).then(r => r.json());
+export interface UpdateUserProfilePayload {
+  name: string;
+  phone: string;
+  defaultRefundBank?: string;
+  defaultRefundAccount?: string;
+  defaultRefundHolder?: string;
+  emailPromoOptOut?: boolean;
+}
+
+export const updateUserProfileAPI = (
+  nameOrPayload: string | UpdateUserProfilePayload,
+  phone?: string
+): Promise<APIResponse<UserRecord>> => {
+  const body =
+    typeof nameOrPayload === 'string'
+      ? { name: nameOrPayload, phone: phone ?? '' }
+      : nameOrPayload;
+  return authFetch('/user/profile', { method: 'PUT', body: JSON.stringify(body) }).then((r) => r.json());
+};
 
 export const changeUserPasswordAPI = (oldPassword: string, newPassword: string): Promise<APIResponse<null>> =>
   authFetch('/user/change-password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) }).then(r => r.json());
