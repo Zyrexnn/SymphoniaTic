@@ -8,11 +8,11 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
   getUserDashboardSummaryAPI, getUserOrdersAPI, getUserRefundsAPI,
-  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, syncOrderPaymentAPI, formatIDR,
+  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, syncOrderPaymentAPI, simulateSandboxPaymentAPI, formatIDR,
   isEWalletPaymentMethod, formatPaymentMethodLabel, defaultBankNameFromPaymentMethod, maskPaymentAccount,
 } from '@/components/landing/data';
 import type { UserDashboardSummary, OrderRecord, RefundRecord, PromotionItem } from '@/components/landing/data';
-import { openMidtransSnapPopup } from '@/lib/midtrans';
+import { openMidtransSnapPopup, hideMidtransSnapPopup, isMidtransSandboxMode } from '@/lib/midtrans';
 import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
@@ -562,6 +562,20 @@ function TicketCard({
     });
   };
 
+  const handleSandboxSimulate = async (action: 'settlement' | 'expire') => {
+    if (syncing) return;
+    setSyncing(true);
+    hideMidtransSnapPopup();
+    try {
+      const res = await simulateSandboxPaymentAPI(order.orderCode, action);
+      if (onPaymentUpdated) {
+        onPaymentUpdated(res?.message);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const copyCode = () => {
     navigator.clipboard.writeText(order.orderCode);
     setCopied(true);
@@ -737,6 +751,27 @@ function TicketCard({
               )}
               <span>{syncing ? 'Memeriksa...' : 'Periksa Status'}</span>
             </button>
+            {isMidtransSandboxMode() && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSandboxSimulate('settlement')}
+                  disabled={syncing}
+                  className="flex-1 min-w-[140px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-white bg-[#156E3F] border border-[#141413] hover:bg-[#115832] rounded-none transition-colors disabled:opacity-40"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+                  <span>Simulasi Lunas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSandboxSimulate('expire')}
+                  disabled={syncing}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#EAE8E1] rounded-none transition-colors disabled:opacity-40"
+                >
+                  <span>Expire</span>
+                </button>
+              </>
+            )}
           </>
         ) : !isInactivePayment ? (
           <>

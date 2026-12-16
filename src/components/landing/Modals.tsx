@@ -30,6 +30,7 @@ import {
   formatIDR,
   createOrderAPI,
   syncOrderPaymentAPI,
+  simulateSandboxPaymentAPI,
   lookupTicketAPI,
   getEventSeatsAPI,
   getUserOrdersAPI,
@@ -44,7 +45,7 @@ import {
   maskPaymentAccount,
 } from './data';
 import type { EventItem, TicketCategory, OrderRecord, SeatItem, ValidatePromoResult, PromotionItem, PaymentMethodCode } from './data';
-import { openMidtransSnapPopup } from '@/lib/midtrans';
+import { openMidtransSnapPopup, hideMidtransSnapPopup, isMidtransSandboxMode } from '@/lib/midtrans';
 import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
 import { useAuth } from '@/context/AuthContext';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
@@ -391,6 +392,34 @@ export const BookingModal: React.FC<BookingProps> = ({
       }
     } catch {
       setErrorMessage('Gagal terhubung ke server untuk memeriksa status pembayaran.');
+    } finally {
+      setIsSyncingPayment(false);
+    }
+  };
+
+  const handleSandboxSimulate = async (action: 'settlement' | 'expire') => {
+    if (!pendingOrder || isSyncingPayment) return;
+    setIsSyncingPayment(true);
+    setErrorMessage(null);
+    setPaymentInfoMessage(null);
+    hideMidtransSnapPopup();
+    try {
+      const simRes = await simulateSandboxPaymentAPI(pendingOrder.orderCode, action);
+      if (simRes.success && simRes.data) {
+        const updated: OrderRecord = simRes.data;
+        setPendingOrder(updated);
+        const normalized = String(updated.status || '').toUpperCase();
+        if (normalized === 'ISSUED') {
+          finalizeIssuedOrder(updated);
+          return;
+        }
+        setErrorMessage(simRes.message || 'Simulasi selesai: pesanan kedaluwarsa dan kursi telah dilepaskan.');
+        loadEventSeats();
+      } else {
+        setErrorMessage(simRes.message || 'Gagal menjalankan simulasi pembayaran sandbox.');
+      }
+    } catch {
+      setErrorMessage('Gagal terhubung ke server untuk simulasi sandbox.');
     } finally {
       setIsSyncingPayment(false);
     }
@@ -782,6 +811,40 @@ export const BookingModal: React.FC<BookingProps> = ({
                 <p className="text-[11px] text-[#6E6D68] m-0 leading-relaxed">
                   Kursi dan kuota Anda ditahan sementara hingga batas waktu pembayaran berakhir. Jika Anda menutup jendela ini, pesanan yang login tetap dapat dilanjutkan melalui halaman Dashboard Tiket Anda.
                 </p>
+
+                {isMidtransSandboxMode() && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
+                  <div className="p-4 bg-[#F4F3EF] border border-dashed border-[#141413] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#141413]">
+                        Mode Testing Cepat (Sandbox)
+                      </span>
+                      <span className="text-[10px] font-mono uppercase text-[#52514D]">
+                        Non-Production Only
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#52514D] m-0">
+                      Lewati input VA/QR di website simulator Midtrans dengan simulasi status instan langsung dari backend:
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        disabled={isSyncingPayment}
+                        onClick={() => handleSandboxSimulate('settlement')}
+                        className="flex-1 min-h-[42px] px-3 py-2 bg-[#156E3F] hover:bg-[#115832] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none transition-colors disabled:opacity-40"
+                      >
+                        Simulasi Lunas (1-Klik)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSyncingPayment}
+                        onClick={() => handleSandboxSimulate('expire')}
+                        className="flex-1 min-h-[42px] px-3 py-2 bg-white hover:bg-[#EAE8E1] text-[#C81E1E] border border-[#C81E1E] text-xs font-bold uppercase tracking-wider rounded-none transition-colors disabled:opacity-40"
+                      >
+                        Simulasi Expired
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1819,6 +1882,32 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
     });
   };
 
+  const handleSandboxSimulateDrawerOrder = async (target: OrderRecord) => {
+    if (syncingCode) return;
+    setSyncingCode(target.orderCode);
+    setSyncNotice(null);
+    hideMidtransSnapPopup();
+    try {
+      const res = await simulateSandboxPaymentAPI(target.orderCode, 'settlement');
+      if (res.success && res.data) {
+        const updated: OrderRecord = res.data;
+        setSyncNotice(res.message || 'Simulasi pelunasan berhasil.');
+        if (foundOrder && foundOrder.orderCode === updated.orderCode) {
+          setFoundOrder(updated);
+        }
+        setLocalOrders((prev) =>
+          prev.map((item) => (item.orderCode === updated.orderCode ? updated : item))
+        );
+      } else {
+        setSyncNotice(res.message || 'Gagal menjalankan simulasi sandbox.');
+      }
+    } catch {
+      setSyncNotice('Gagal terhubung ke server untuk simulasi sandbox.');
+    } finally {
+      setSyncingCode(null);
+    }
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -1948,6 +2037,16 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                         >
                           {syncingCode === foundOrder.orderCode ? 'Memeriksa...' : 'Periksa Status Pembayaran'}
                         </button>
+                        {isMidtransSandboxMode() && (
+                          <button
+                            type="button"
+                            onClick={() => handleSandboxSimulateDrawerOrder(foundOrder)}
+                            disabled={syncingCode === foundOrder.orderCode}
+                            className="w-full min-h-[40px] rounded-none bg-[#156E3F] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider hover:bg-[#115832] disabled:opacity-40"
+                          >
+                            Simulasi Lunas (Sandbox)
+                          </button>
+                        )}
                       </div>
                     ) : inactive ? (
                       <p className="text-xs text-[#52514D] m-0">
@@ -2044,6 +2143,16 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                             >
                               {syncingCode === ord.orderCode ? '...' : 'Cek'}
                             </button>
+                            {isMidtransSandboxMode() && (
+                              <button
+                                type="button"
+                                onClick={() => handleSandboxSimulateDrawerOrder(ord)}
+                                disabled={syncingCode === ord.orderCode}
+                                className="min-h-[38px] px-2.5 rounded-none bg-[#156E3F] text-white border border-[#141413] hover:bg-[#115832] text-xs font-bold transition-colors disabled:opacity-40"
+                              >
+                                Lunas
+                              </button>
+                            )}
                           </div>
                         ) : inactive ? (
                           <span className="text-[11px] font-mono text-[#6E6D68] shrink-0">Non-Aktif</span>
