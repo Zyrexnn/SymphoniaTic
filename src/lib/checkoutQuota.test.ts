@@ -9,12 +9,15 @@ test('countActiveEventTickets sums only active orders for the target event', () 
   const orders = [
     { eventId: 'evt-1', quantity: 2, status: 'ISSUED' },
     { eventId: 'evt-1', quantity: 1, status: 'CHECKED_IN' },
+    { eventId: 'evt-1', quantity: 1, status: 'PENDING_PAYMENT' },
     { eventId: 'evt-1', quantity: 2, status: 'REFUNDED' },
     { eventId: 'evt-1', quantity: 1, status: 'CANCELLED' },
+    { eventId: 'evt-1', quantity: 2, status: 'EXPIRED' },
+    { eventId: 'evt-1', quantity: 1, status: 'FAILED' },
     { eventId: 'evt-2', quantity: 4, status: 'ISSUED' },
   ];
 
-  assert.equal(countActiveEventTickets(orders, 'evt-1'), 3);
+  assert.equal(countActiveEventTickets(orders, 'evt-1'), 4);
   assert.equal(countActiveEventTickets(orders, 'evt-2'), 4);
   assert.equal(countActiveEventTickets(orders, 'evt-3'), 0);
 });

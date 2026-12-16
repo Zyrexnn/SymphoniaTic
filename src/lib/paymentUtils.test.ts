@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   PAYMENT_METHODS,
   isEWalletPaymentMethod,
+  isPendingPaymentStatus,
+  isExpiredOrCancelledStatus,
+  getAllowedAdminOrderStatusOptions,
   formatPaymentMethodLabel,
   defaultBankNameFromPaymentMethod,
   maskPaymentAccount,
@@ -52,4 +55,33 @@ test('generateDummyVANumber uses bank-specific prefix with 15-digit numeric outp
   assert.match(mandiriVa, /^\d{15}$/);
 
   assert.equal(PAYMENT_METHODS.length, 8);
+});
+
+test('Midtrans payment method labels and pending/expired status helpers work accurately', () => {
+  assert.equal(formatPaymentMethodLabel('CREDIT_CARD'), 'Kartu Kredit / Debit');
+  assert.equal(formatPaymentMethodLabel('MIDTRANS_SNAP'), 'Midtrans Snap');
+
+  assert.equal(isPendingPaymentStatus('PENDING_PAYMENT'), true);
+  assert.equal(isPendingPaymentStatus('pending_payment'), true);
+  assert.equal(isPendingPaymentStatus('ISSUED'), false);
+
+  assert.equal(isExpiredOrCancelledStatus('EXPIRED'), true);
+  assert.equal(isExpiredOrCancelledStatus('FAILED'), true);
+  assert.equal(isExpiredOrCancelledStatus('CANCELLED'), true);
+  assert.equal(isExpiredOrCancelledStatus('ISSUED'), false);
+});
+
+test('getAllowedAdminOrderStatusOptions restricts illegal status transitions', () => {
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('PENDING_PAYMENT'), ['PENDING_PAYMENT', 'CANCELLED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('EXPIRED'), ['EXPIRED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('FAILED'), ['FAILED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('REFUNDED'), ['REFUNDED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('CHECKED_IN'), ['CHECKED_IN']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('CANCELLED'), ['CANCELLED', 'REFUNDED']);
+
+  const issuedOptions = getAllowedAdminOrderStatusOptions('ISSUED');
+  assert.ok(issuedOptions.includes('VERIFIED'));
+  assert.ok(issuedOptions.includes('CANCELLED'));
+  assert.ok(!issuedOptions.includes('PENDING_PAYMENT'));
+  assert.ok(!issuedOptions.includes('EXPIRED'));
 });
