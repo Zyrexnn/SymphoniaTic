@@ -93,8 +93,8 @@ export const Footer: React.FC = () => {
               <a href="/events" className="min-h-[44px] inline-flex items-center text-sm font-semibold text-[#141413] hover:underline no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413]">
                 Jadwal Konser
               </a>
-              <a href="/edukasi" className="min-h-[44px] inline-flex items-center text-sm font-semibold text-[#141413] hover:underline no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413]">
-                Edukasi &amp; Etiket
+              <a href="/redeem" className="min-h-[44px] inline-flex items-center text-sm font-semibold text-[#141413] hover:underline no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413]">
+                Cek Status Tiket
               </a>
             </div>
           </div>
