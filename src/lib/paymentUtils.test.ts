@@ -10,6 +10,7 @@ import {
   defaultBankNameFromPaymentMethod,
   maskPaymentAccount,
   generateDummyVANumber,
+  REFUND_STATUS_FILTERS,
 } from './paymentUtils.ts';
 
 test('isEWalletPaymentMethod identifies GOPAY, OVO, and DANA case-insensitively', () => {
@@ -78,10 +79,18 @@ test('getAllowedAdminOrderStatusOptions restricts illegal status transitions', (
   assert.deepEqual(getAllowedAdminOrderStatusOptions('REFUNDED'), ['REFUNDED']);
   assert.deepEqual(getAllowedAdminOrderStatusOptions('CHECKED_IN'), ['CHECKED_IN']);
   assert.deepEqual(getAllowedAdminOrderStatusOptions('CANCELLED'), ['CANCELLED', 'REFUNDED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('PAID_AFTER_CANCEL'), ['PAID_AFTER_CANCEL', 'REFUNDED']);
+  assert.deepEqual(getAllowedAdminOrderStatusOptions('REFUND_REQUESTED'), ['REFUND_REQUESTED']);
 
   const issuedOptions = getAllowedAdminOrderStatusOptions('ISSUED');
   assert.ok(issuedOptions.includes('VERIFIED'));
   assert.ok(issuedOptions.includes('CANCELLED'));
   assert.ok(!issuedOptions.includes('PENDING_PAYMENT'));
   assert.ok(!issuedOptions.includes('EXPIRED'));
+});
+
+test('REFUND_STATUS_FILTERS includes every refund lifecycle status', () => {
+  for (const status of ['PENDING', 'APPROVED', 'REJECTED', 'COMPLETED', 'WITHDRAWN']) {
+    assert.ok((REFUND_STATUS_FILTERS as readonly string[]).includes(status));
+  }
 });

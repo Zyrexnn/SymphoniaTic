@@ -185,6 +185,22 @@ test('admin portal renders 3-role login, super admin supervision panels, and zer
     });
   });
 
+  await page.route('**/api/v1/admin/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        message: 'Sesi admin valid',
+        data: {
+          id: 'staff-superadmin-1',
+          email: 'superadmin@symphoniatic.id',
+          role: 'SUPER_ADMIN',
+        },
+      }),
+    });
+  });
+
   await page.route('**/api/v1/admin/dashboard', async (route) => {
     await route.fulfill({
       status: 200,

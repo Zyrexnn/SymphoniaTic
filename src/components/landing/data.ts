@@ -1,5 +1,7 @@
-import { calculateDefaultOpenGate, generateDynamicRundown } from '@/lib/timeUtils';
 import { normalizeTicketScanPayload } from '@/lib/qrPayload';
+import { fetchEventsFromApi } from '@/lib/eventsApi';
+import { fetchAdminMetricsWith, fetchAdminOrdersWith, fetchAdminRefundsWith } from '@/lib/adminApi';
+import { resolveSafeRedirect } from '@/lib/redirectUtils';
 
 export interface APIResponse<T = any> {
   success: boolean;
@@ -30,7 +32,6 @@ export interface EventItem {
   conductor: string;
   venue: string;
   address: string;
-  googleMapsUrl?: string;
   date: string;
   time: string;
   openGate: string;
@@ -474,81 +475,8 @@ export const getApiBaseUrl = () => {
   return 'http://localhost:8082/api/v1';
 };
 
-const deriveCategoryBenefits = (name: string, price: number): string[] => {
-  const lower = name.toLowerCase();
-  if (lower.includes('vip') || lower.includes('royal') || lower.includes('pit') || price >= 700000) {
-    return ['Posisi Pandang Utama', 'Akses Lounge & Welcome Drink', 'Buku Program Eksklusif', 'Pass Digital QR'];
-  }
-  if (lower.includes('cat 1') || lower.includes('executive') || lower.includes('balcony') || lower.includes('grand') || price >= 450000) {
-    return ['Akustik Jernih Area Utama', 'Tempat Duduk Bernomor', 'Panduan Acara Digital', 'Pass Digital QR'];
-  }
-  return ['Area Pertunjukan Utama', 'Tempat Duduk Teratur', 'Pass Digital QR'];
-};
-
 export const fetchEventsAPI = async (): Promise<EventItem[]> => {
-  try {
-    const res = await fetch(`${getApiBaseUrl()}/events`);
-    const data = await res.json();
-    if (data.success && Array.isArray(data.data)) {
-      return data.data.map((evt: any) => {
-        const resolvedOpenGate =
-          evt.openGate && String(evt.openGate).trim() !== ''
-            ? String(evt.openGate).trim()
-            : calculateDefaultOpenGate(evt.time);
-        const resolvedRundown =
-          Array.isArray(evt.rundown) && evt.rundown.length > 0
-            ? evt.rundown
-            : generateDynamicRundown(evt.time, resolvedOpenGate);
-
-        return {
-          id: evt.id,
-          title: evt.title,
-          subtitle: evt.subtitle || evt.artist || 'Pertunjukan Mahakarya Simfoni',
-          artist: evt.artist,
-          conductor: evt.conductor || '-',
-          venue: evt.venue,
-          address: evt.address || evt.venue,
-          googleMapsUrl: evt.googleMapsUrl || '',
-          date: evt.date,
-          time: evt.time,
-          openGate: resolvedOpenGate,
-          category: evt.category || 'SIMFONI UTAMA',
-          categoryBadgeColor: evt.categoryBadgeColor || 'bg-white/10 text-white border-white/20',
-          image: evt.image || '/images/concerts/symphony-no-5.jpg',
-          audioUrl: evt.audioUrl || '',
-          organizer: evt.organizer || 'SymphoniaTic Production',
-          description: evt.description,
-          isClosed: Boolean(evt.isClosed),
-          status: evt.status || 'SCHEDULED',
-          cancellationReason: evt.cancellationReason || '',
-          rescheduleReason: evt.rescheduleReason || '',
-          originalDate: evt.originalDate || '',
-          originalTime: evt.originalTime || '',
-          statusUpdatedAt: evt.statusUpdatedAt || undefined,
-          eventDateTime: evt.eventDateTime || undefined,
-          salesEndAt: evt.salesEndAt || undefined,
-          rundown: resolvedRundown,
-          categories: (evt.categories || []).map((cat: any) => {
-            const parsedPrice = typeof cat.price === 'string' ? parseFloat(cat.price) : (cat.price || 0);
-            return {
-              id: cat.id,
-              name: cat.name,
-              price: parsedPrice,
-              quota: typeof cat.quota === 'string' ? parseInt(cat.quota, 10) : (cat.quota || 0),
-              remainingQuota: typeof cat.remainingQuota === 'string' ? parseInt(cat.remainingQuota, 10) : (cat.remainingQuota ?? cat.quota ?? 0),
-              benefits: Array.isArray(cat.benefits) && cat.benefits.length > 0
-                ? cat.benefits
-                : deriveCategoryBenefits(String(cat.name || ''), parsedPrice),
-            };
-          }),
-        };
-      });
-    }
-    return [];
-  } catch (err) {
-    console.error('Fetch events API error:', err);
-    return [];
-  }
+  return fetchEventsFromApi(getApiBaseUrl());
 };
 
 
@@ -794,56 +722,15 @@ export const uploadAdminImageAPI = async (formData: FormData) => {
   return res.json();
 };
 
+export const fetchAdminMeAPI = async (): Promise<APIResponse<{ id: string; email: string; role: AdminRole }>> => {
+  const res = await fetch(`${getApiBaseUrl()}/admin/me`, {
+    headers: getAdminAuthHeaders(),
+  });
+  return res.json();
+};
+
 export const fetchAdminMetricsAPI = async (): Promise<AdminMetricsData | null> => {
-  try {
-    const res = await fetch(`${getApiBaseUrl()}/admin/dashboard`, {
-      headers: getAdminAuthHeaders(),
-    });
-    const data = await res.json();
-    if (data.success && data.data) {
-      const d = data.data;
-      return {
-        totalRevenue: typeof d.totalRevenue === 'string' ? parseFloat(d.totalRevenue) : (d.totalRevenue || 0),
-        ticketsSold: Number(d.ticketsSold || 0),
-        remainingQuota: Number(d.remainingQuota || 0),
-        totalEvents: Number(d.totalEvents || 0),
-        totalOrders: Number(d.totalOrders || 0),
-        eventStats: Array.isArray(d.eventStats) ? d.eventStats.map((st: any) => ({
-          eventId: String(st.eventId || ''),
-          title: String(st.title || 'Konser'),
-          revenue: typeof st.revenue === 'string' ? parseFloat(st.revenue) : (st.revenue || 0),
-          ticketsSold: Number(st.ticketsSold || 0),
-        })) : [],
-        recentOrders: Array.isArray(d.recentOrders) ? d.recentOrders.map((ro: any) => ({
-          id: String(ro.id || ''),
-          orderCode: String(ro.orderCode || ''),
-          eventTitle: String(ro.eventTitle || 'Konser'),
-          quantity: Number(ro.quantity || 1),
-          totalPrice: typeof ro.totalPrice === 'string' ? parseFloat(ro.totalPrice) : (ro.totalPrice || 0),
-          userName: String(ro.userName || 'Guest'),
-          status: String(ro.status || 'VERIFIED'),
-          createdAt: String(ro.createdAt || ''),
-        })) : [],
-        revenueTimeline: Array.isArray(d.revenueTimeline) ? d.revenueTimeline.map((t: any) => ({
-          month: String(t.month || ''),
-          revenue: typeof t.revenue === 'string' ? parseFloat(t.revenue) : (t.revenue || 0),
-          tickets: Number(t.tickets || 0),
-        })) : [],
-        categoryDistribution: Array.isArray(d.categoryDistribution) ? d.categoryDistribution.map((c: any, index: number) => {
-          const colors = ['#ffffff', '#9a9a9a', '#4a4a4a', '#3b82f6', '#10b981', '#8b5cf6'];
-          return {
-            name: String(c.name || 'Lainnya'),
-            value: typeof c.value === 'string' ? parseFloat(c.value) : (c.value || 0),
-            color: colors[index % colors.length],
-          };
-        }) : [],
-      };
-    }
-    return null;
-  } catch (err) {
-    console.error('Fetch admin metrics error:', err);
-    return null;
-  }
+  return fetchAdminMetricsWith(getApiBaseUrl(), getAdminAuthHeaders());
 };
 
 export const createEventAPI = async (payload: CreateEventInput) => {
@@ -954,48 +841,7 @@ export const deleteTicketCategoryAPI = async (catId: string) => {
 };
 
 export const fetchAdminOrdersAPI = async (search = '', status = '') => {
-  try {
-    const params = new URLSearchParams();
-    if (search) params.append('search', search);
-    if (status) params.append('status', status);
-    const res = await fetch(`${getApiBaseUrl()}/admin/orders?${params.toString()}`, {
-      headers: getAdminAuthHeaders(),
-    });
-    const data = await res.json();
-    if (data.success && Array.isArray(data.data)) {
-      return data.data.map((o: any) => ({
-        id: String(o.id || ''),
-        orderCode: String(o.orderCode || ''),
-        eventId: String(o.eventId || ''),
-        eventTitle: String(o.eventTitle || ''),
-        artist: String(o.artist || ''),
-        venue: String(o.venue || ''),
-        date: String(o.date || ''),
-        categoryName: String(o.categoryName || ''),
-        quantity: Number(o.quantity || 1),
-        totalPrice: typeof o.totalPrice === 'string' ? parseFloat(o.totalPrice) : (o.totalPrice || 0),
-        userName: String(o.userName || ''),
-        userEmail: String(o.userEmail || ''),
-        qrCode: String(o.qrCode || ''),
-        seatNumbers: o.seatNumbers ? String(o.seatNumbers) : '',
-        attendeeNames: o.attendeeNames ? String(o.attendeeNames) : '',
-        checkedInSeats: o.checkedInSeats ? String(o.checkedInSeats) : '',
-        tickets: Array.isArray(o.tickets) ? o.tickets : undefined,
-        status: String(o.status || 'VERIFIED'),
-        paymentMethod: String(o.paymentMethod || 'SANDBOX_PAYMENT'),
-        paymentAccount: o.paymentAccount ? String(o.paymentAccount) : '',
-        paymentAccountHolder: o.paymentAccountHolder ? String(o.paymentAccountHolder) : '',
-        createdAt: String(o.createdAt || ''),
-        openGate: o.openGate ? String(o.openGate) : '',
-        eventTime: o.eventTime ? String(o.eventTime) : '',
-        venueAddress: o.venueAddress ? String(o.venueAddress) : '',
-      }));
-    }
-    return [];
-  } catch (err) {
-    console.error('Fetch admin orders error:', err);
-    return [];
-  }
+  return fetchAdminOrdersWith(getApiBaseUrl(), getAdminAuthHeaders(), search, status);
 };
 
 export const updateOrderStatusAPI = async (orderId: string, status: string) => {
@@ -1068,19 +914,7 @@ export const fetchGateAttendanceAPI = async (eventId?: string): Promise<GateAtte
 };
 
 export const fetchAdminRefundsAPI = async () => {
-  try {
-    const res = await fetch(`${getApiBaseUrl()}/admin/refunds`, {
-      headers: getAdminAuthHeaders(),
-    });
-    const data = await res.json();
-    if (data.success && Array.isArray(data.data)) {
-      return data.data;
-    }
-    return [];
-  } catch (err) {
-    console.error('Fetch admin refunds error:', err);
-    return [];
-  }
+  return fetchAdminRefundsWith(getApiBaseUrl(), getAdminAuthHeaders());
 };
 
 export const updateRefundStatusAPI = async (refundId: string, status: string, adminNote: string) => {
@@ -1529,11 +1363,8 @@ export const batchRefundEventAPI = async (eventId: string | number): Promise<{
 export const resolveSafeAuthRedirect = (fallback = '/dashboard'): string => {
   try {
     if (typeof window === 'undefined') return fallback;
-    const target = new URLSearchParams(window.location.search).get('redirect') || '';
-    if (target.startsWith('/') && !target.startsWith('//')) {
-      return target;
-    }
-    return fallback;
+    const target = new URLSearchParams(window.location.search).get('redirect');
+    return resolveSafeRedirect(target, window.location.origin, fallback);
   } catch {
     return fallback;
   }

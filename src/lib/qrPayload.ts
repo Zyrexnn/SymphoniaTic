@@ -34,3 +34,7 @@ export function normalizeTicketScanPayload(rawText: string): string {
 
   return candidate.replace(/^QR-/i, '').toUpperCase();
 }
+
+export function buildTicketPath(code: string): string {
+  return `/ticket/${encodeURIComponent(code.trim())}`;
+}

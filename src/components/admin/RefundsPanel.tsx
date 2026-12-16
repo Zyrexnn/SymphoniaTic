@@ -1,6 +1,7 @@
 import React, { useState, useId } from 'react';
 import { Search, Copy, Check } from 'lucide-react';
 import { formatIDR } from '../landing/data';
+import { REFUND_STATUS_FILTERS } from '@/lib/paymentUtils';
 import { StatusBadge } from './ui';
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
 import { TextAreaField } from '@/components/ui/form-controls';
@@ -128,9 +129,11 @@ export const RefundsPanel: React.FC<RefundsPanelProps> = ({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">Semua Status</SelectItem>
-              <SelectItem value="PENDING">PENDING</SelectItem>
-              <SelectItem value="APPROVED">APPROVED</SelectItem>
-              <SelectItem value="REJECTED">REJECTED</SelectItem>
+              {REFUND_STATUS_FILTERS.map((statusOption) => (
+                <SelectItem key={statusOption} value={statusOption}>
+                  {statusOption}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </CardContent>

@@ -28,6 +28,7 @@ import type {
 } from '../landing/data';
 import {
   adminLoginAPI,
+  fetchAdminMeAPI,
   fetchAdminMetricsAPI,
   fetchEventsAPI,
   createEventAPI,
@@ -141,7 +142,6 @@ const EMPTY_EVENT_FORM: EventFormData = {
   subtitle: '',
   openGate: '',
   address: '',
-  googleMapsUrl: '',
   organizer: 'SymphoniaTic Production',
   salesEndAt: '',
   initialCatName: 'VIP Pit',
@@ -417,6 +417,45 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
     }
   };
 
+  const handleLogout = () => {
+    try {
+      sessionStorage.removeItem('symphoniatic_admin_token');
+      sessionStorage.removeItem('symphoniatic_admin_role');
+      sessionStorage.removeItem('symphoniatic_admin_id');
+    } catch {}
+    setCurrentStaffId('');
+    setStaffList([]);
+    setAuditLogsList([]);
+    setIsAuthenticated(false);
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    fetchAdminMeAPI()
+      .then((res) => {
+        if (!active) return;
+        if (!res?.success || !res.data?.role) {
+          handleLogout();
+          return;
+        }
+        const verifiedRole = res.data.role;
+        const verifiedId = String(res.data.id || '');
+        setCurrentRole(verifiedRole);
+        setCurrentStaffId(verifiedId);
+        try {
+          sessionStorage.setItem('symphoniatic_admin_role', verifiedRole);
+          sessionStorage.setItem('symphoniatic_admin_id', verifiedId);
+        } catch {}
+      })
+      .catch(() => {
+        if (active) handleLogout();
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   useEffect(() => {
     if (isAuthenticated) void refreshData();
   }, [isAuthenticated, orderSearch, orderStatusFilter, currentRole]);
@@ -463,18 +502,6 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
     } finally {
       setIsAuthenticating(false);
     }
-  };
-
-  const handleLogout = () => {
-    try {
-      sessionStorage.removeItem('symphoniatic_admin_token');
-      sessionStorage.removeItem('symphoniatic_admin_role');
-      sessionStorage.removeItem('symphoniatic_admin_id');
-    } catch {}
-    setCurrentStaffId('');
-    setStaffList([]);
-    setAuditLogsList([]);
-    setIsAuthenticated(false);
   };
 
   const handleCreateEvent = async (e: React.FormEvent) => {
@@ -1415,7 +1442,6 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
                   subtitle: evt.subtitle || '',
                   openGate: resolvedOpenGate,
                   address: evt.address || '',
-                  googleMapsUrl: evt.googleMapsUrl || '',
                   organizer: evt.organizer || '',
                   description: evt.description || '',
                   salesEndAt: toLocalDateTimeInput(evt.salesEndAt),

@@ -14,7 +14,7 @@ import {
   Users,
   Sparkles,
 } from 'lucide-react';
-import { CONCERT_EVENTS, fetchEventsAPI, formatIDR, formatSalesEndLabel, readPendingBookingDraft } from './data';
+import { fetchEventsAPI, formatIDR, formatSalesEndLabel, readPendingBookingDraft } from './data';
 import type { EventItem, TicketCategory, OrderRecord } from './data';
 import { BookingModal, ETicketConfirmation } from './Modals';
 import { Footer } from './Footer';
@@ -76,6 +76,7 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
   const [event, setEvent] = useState<EventItem | null>(null);
   const [otherEvents, setOtherEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedCatId, setSelectedCatId] = useState<string>('');
   const [qty, setQty] = useState<number>(1);
   const [bookingEvent, setBookingEvent] = useState<EventItem | null>(null);
@@ -86,27 +87,25 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
   const loadEvent = useCallback(
     async (showSpinner = true) => {
       if (showSpinner) setLoading(true);
+      setFetchError(null);
       try {
         const events = await fetchEventsAPI();
-        const pool = events.length > 0 ? events : CONCERT_EVENTS;
-        const found = pool.find((e) => String(e.id) === eventId) || CONCERT_EVENTS.find((e) => String(e.id) === eventId) || null;
+        const found = events.find((e) => String(e.id) === eventId) || null;
         if (found) {
           setEvent(found);
-          setOtherEvents(pool.filter((e) => String(e.id) !== String(found.id)).slice(0, 3));
+          setOtherEvents(events.filter((e) => String(e.id) !== String(found.id)).slice(0, 3));
           if (found.categories && found.categories.length > 0) {
             setSelectedCatId((prev) => pickInitialCategoryId(found.categories, prev));
           }
+        } else {
+          setEvent(null);
+          setOtherEvents([]);
         }
       } catch (err) {
         console.error('Failed to load event:', err);
-        const staticEvent = CONCERT_EVENTS.find((e) => String(e.id) === eventId) || null;
-        if (staticEvent) {
-          setEvent(staticEvent);
-          setOtherEvents(CONCERT_EVENTS.filter((e) => String(e.id) !== String(staticEvent.id)).slice(0, 3));
-          if (staticEvent.categories && staticEvent.categories.length > 0) {
-            setSelectedCatId((prev) => pickInitialCategoryId(staticEvent.categories, prev));
-          }
-        }
+        setEvent(null);
+        setOtherEvents([]);
+        setFetchError('Gagal memuat detail konser dari server. Periksa koneksi Anda lalu coba lagi.');
       } finally {
         if (showSpinner) setLoading(false);
       }
@@ -222,6 +221,35 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
             <p className="text-xs font-bold uppercase tracking-wider text-[#52514D]">
               Memuat Informasi Konser...
             </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (fetchError) {
+    return (
+      <div className="min-h-screen bg-[#F4F3EF] text-[#141413]">
+        <Header user={user} onLogout={logout} />
+        <div className="min-h-screen flex flex-col items-center justify-center px-4 pt-16">
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-[-0.04em] text-[#141413] mb-3 text-center">
+            Gagal Memuat Konser
+          </h1>
+          <p className="text-sm text-[#52514D] mb-6 text-center max-w-md">{fetchError}</p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => loadEvent(true)}
+              className="min-h-[44px] inline-flex items-center rounded-none bg-[#D4FF2A] border border-[#141413] text-[#141413] font-bold px-6 py-2.5 text-xs uppercase tracking-wider hover:bg-[#C2EE1A] transition-colors"
+            >
+              Muat Ulang
+            </button>
+            <a
+              href="/events"
+              className="min-h-[44px] inline-flex items-center rounded-none bg-[#141413] text-[#F4F3EF] font-bold px-6 py-2.5 text-xs uppercase tracking-wider hover:bg-[#2A2A28] transition-colors"
+            >
+              Lihat Jadwal Konser
+            </a>
           </div>
         </div>
       </div>
@@ -806,10 +834,9 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
                   loading="lazy"
                   allowFullScreen
                   src={
-                    event.googleMapsUrl ||
-                    (isUrl(event.address)
+                    isUrl(event.address)
                       ? `https://maps.google.com/maps?q=${encodeURIComponent(event.venue)}&t=&z=15&ie=UTF8&iwloc=&output=embed`
-                      : `https://maps.google.com/maps?q=${encodeURIComponent(event.venue + ' ' + event.address)}&t=&z=15&ie=UTF8&iwloc=&output=embed`)
+                      : `https://maps.google.com/maps?q=${encodeURIComponent(event.venue + ' ' + event.address)}&t=&z=15&ie=UTF8&iwloc=&output=embed`
                   }
                 />
               </div>
@@ -852,10 +879,9 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
 
                 <a
                   href={
-                    event.googleMapsUrl ||
-                    (isUrl(event.address)
+                    isUrl(event.address)
                       ? event.address
-                      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.venue + ' ' + event.address)}`)
+                      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.venue + ' ' + event.address)}`
                   }
                   target="_blank"
                   rel="noreferrer"

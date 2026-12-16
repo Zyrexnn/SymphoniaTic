@@ -14,6 +14,7 @@ import { Header } from '../landing/Navbar';
 import { Footer } from '../landing/Footer';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { fieldInputLight } from '@/components/ui/form-controls';
+import { buildTicketPath } from '@/lib/qrPayload';
 
 const RedeemPageContent: React.FC = () => {
   const { user, logout } = useAuth();
@@ -55,7 +56,7 @@ const RedeemPageContent: React.FC = () => {
       const { lookupTicketAPI } = await import('../landing/data');
       const res = await lookupTicketAPI(cleanCode);
       if (res.success && res.data) {
-        window.location.href = `/ticket/${cleanCode}`;
+        window.location.href = buildTicketPath(cleanCode);
         return;
       } else {
         setErrorMessage(

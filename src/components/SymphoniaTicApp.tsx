@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import { CONCERT_EVENTS, fetchEventsAPI, getUserOrdersAPI, getApiBaseUrl, readPendingBookingDraft } from './landing/data';
+import { fetchEventsAPI, getUserOrdersAPI, readPendingBookingDraft } from './landing/data';
 import type { EventItem, TicketCategory, OrderRecord } from './landing/data';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 
@@ -44,21 +44,11 @@ const App: React.FC = () => {
     try {
       setIsLoadingEvents(true);
       const data = await fetchEventsAPI();
-      if (Array.isArray(data) && data.length > 0) {
-        setLiveEvents(data);
-        setEventsError(null);
-      } else {
-        try {
-          const res = await fetch(`${getApiBaseUrl()}/events`);
-          if (!res.ok) {
-            setEventsError('Layanan backend API sedang tidak dapat diakses.');
-          }
-        } catch {
-          setEventsError('Tidak dapat terhubung ke server backend.');
-        }
-      }
+      setLiveEvents(data);
+      setEventsError(null);
     } catch (err) {
       console.error('Error fetching live events:', err);
+      setLiveEvents([]);
       setEventsError('Gagal memuat jadwal konser dari server.');
     } finally {
       setIsLoadingEvents(false);
@@ -72,18 +62,15 @@ const App: React.FC = () => {
     fetchEventsAPI()
       .then((data) => {
         if (!mounted) return;
-        if (Array.isArray(data) && data.length > 0) {
-          setLiveEvents(data);
-          setEventsError(null);
-        } else {
-          fetch(`${getApiBaseUrl()}/events`).catch(() => {
-            if (mounted) setEventsError('Tidak dapat terhubung ke server backend.');
-          });
-        }
+        setLiveEvents(data);
+        setEventsError(null);
       })
       .catch((err) => {
         console.error('Error fetching events:', err);
-        if (mounted) setEventsError('Gagal memuat jadwal konser.');
+        if (mounted) {
+          setLiveEvents([]);
+          setEventsError('Gagal memuat jadwal konser.');
+        }
       })
       .finally(() => {
         if (mounted) setIsLoadingEvents(false);
@@ -92,7 +79,7 @@ const App: React.FC = () => {
     const interval = setInterval(() => {
       fetchEventsAPI()
         .then((data) => {
-          if (mounted && Array.isArray(data) && data.length > 0) {
+          if (mounted) {
             setLiveEvents(data);
             setEventsError(null);
           }
@@ -107,9 +94,8 @@ const App: React.FC = () => {
   }, []);
 
   const displayEvents = useMemo(() => {
-    if (liveEvents.length > 0) return liveEvents;
     if (eventsError) return [];
-    return CONCERT_EVENTS;
+    return liveEvents;
   }, [liveEvents, eventsError]);
 
   useEffect(() => {

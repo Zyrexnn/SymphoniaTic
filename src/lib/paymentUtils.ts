@@ -98,6 +98,14 @@ export const isPendingPaymentStatus = (status?: string): boolean => {
   return String(status || '').trim().toUpperCase() === 'PENDING_PAYMENT';
 };
 
+export const REFUND_STATUS_FILTERS = [
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+  'COMPLETED',
+  'WITHDRAWN',
+] as const;
+
 export const isExpiredOrCancelledStatus = (status?: string): boolean => {
   const normalized = String(status || '').trim().toUpperCase();
   return normalized === 'EXPIRED' || normalized === 'CANCELLED' || normalized === 'FAILED';
@@ -117,9 +125,10 @@ export const getAllowedAdminOrderStatusOptions = (currentStatus?: string): strin
     case 'CHECKED_IN':
       return ['CHECKED_IN'];
     case 'CANCELLED':
-      return ['CANCELLED', 'REFUNDED'];
+    case 'PAID_AFTER_CANCEL':
+      return [curr, 'REFUNDED'];
     case 'REFUND_REQUESTED':
-      return ['REFUND_REQUESTED', 'REFUNDED', 'ISSUED'];
+      return ['REFUND_REQUESTED'];
     default:
       return [
         'ISSUED',
