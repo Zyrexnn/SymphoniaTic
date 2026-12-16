@@ -11,7 +11,7 @@ export interface CheckoutQuotaResult {
   isAccountLimitReached: boolean;
 }
 
-const INACTIVE_ORDER_STATUSES = new Set(['REFUNDED', 'CANCELLED']);
+const INACTIVE_ORDER_STATUSES = new Set(['REFUNDED', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
 export function countActiveEventTickets(
   orders: OrderQuotaSummary[],

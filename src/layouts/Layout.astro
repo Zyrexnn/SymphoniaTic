@@ -10,6 +10,12 @@ const {
   title = "SymphoniaTic",
   description = "Platform resmi pemesanan tiket pertunjukan simfoni, orkestra philharmonic, opera, dan resital klasik di Indonesia."
 } = Astro.props;
+
+const midtransClientKey = (import.meta.env.PUBLIC_MIDTRANS_CLIENT_KEY || '').trim();
+const isMidtransProd = String(import.meta.env.PUBLIC_MIDTRANS_IS_PRODUCTION || '').toLowerCase() === 'true';
+const midtransSnapUrl = isMidtransProd
+  ? 'https://app.midtrans.com/snap/snap.js'
+  : 'https://app.sandbox.midtrans.com/snap/snap.js';
 ---
 
 <!DOCTYPE html>
@@ -27,6 +33,9 @@ const {
       href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    {midtransClientKey && (
+      <script src={midtransSnapUrl} data-client-key={midtransClientKey} is:inline></script>
+    )}
   </head>
   <body>
     <slot />

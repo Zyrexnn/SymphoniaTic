@@ -99,6 +99,13 @@ export interface OrderRecord {
   paymentMethod: string;
   paymentAccount?: string;
   paymentAccountHolder?: string;
+  snapToken?: string;
+  snapRedirectUrl?: string;
+  midtransTransactionId?: string;
+  midtransPaymentType?: string;
+  paymentStatus?: string;
+  paidAt?: string;
+  paymentExpiredAt?: string;
   createdAt: string;
   userId?: string;
   openGate?: string;
@@ -658,6 +665,14 @@ export const createOrderAPI = async (payload: {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
+  });
+  return res.json();
+};
+
+export const syncOrderPaymentAPI = async (orderCode: string) => {
+  const res = await fetch(`${getApiBaseUrl()}/orders/${encodeURIComponent(orderCode)}/sync-payment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
   });
   return res.json();
 };

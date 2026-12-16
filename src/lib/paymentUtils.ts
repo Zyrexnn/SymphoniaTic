@@ -94,10 +94,51 @@ export const isEWalletPaymentMethod = (method?: string): boolean => {
   return normalized === 'GOPAY' || normalized === 'OVO' || normalized === 'DANA';
 };
 
+export const isPendingPaymentStatus = (status?: string): boolean => {
+  return String(status || '').trim().toUpperCase() === 'PENDING_PAYMENT';
+};
+
+export const isExpiredOrCancelledStatus = (status?: string): boolean => {
+  const normalized = String(status || '').trim().toUpperCase();
+  return normalized === 'EXPIRED' || normalized === 'CANCELLED' || normalized === 'FAILED';
+};
+
+export const getAllowedAdminOrderStatusOptions = (currentStatus?: string): string[] => {
+  const curr = String(currentStatus || '').trim().toUpperCase();
+  switch (curr) {
+    case 'PENDING_PAYMENT':
+      return ['PENDING_PAYMENT', 'CANCELLED'];
+    case 'EXPIRED':
+      return ['EXPIRED'];
+    case 'FAILED':
+      return ['FAILED'];
+    case 'REFUNDED':
+      return ['REFUNDED'];
+    case 'CHECKED_IN':
+      return ['CHECKED_IN'];
+    case 'CANCELLED':
+      return ['CANCELLED', 'REFUNDED'];
+    case 'REFUND_REQUESTED':
+      return ['REFUND_REQUESTED', 'REFUNDED', 'ISSUED'];
+    default:
+      return [
+        'ISSUED',
+        'VERIFIED',
+        'REMINDED',
+        'CHECKED_IN',
+        'REFUND_REQUESTED',
+        'REFUNDED',
+        'CANCELLED',
+      ];
+  }
+};
+
 export const formatPaymentMethodLabel = (method?: string): string => {
   const normalized = String(method || '').trim().toUpperCase();
   const matched = PAYMENT_METHODS.find((m) => m.code === normalized);
   if (matched) return matched.label;
+  if (normalized === 'CREDIT_CARD') return 'Kartu Kredit / Debit';
+  if (normalized === 'MIDTRANS_SNAP') return 'Midtrans Snap';
   if (!normalized || normalized === 'SANDBOX_PAYMENT') return 'Simulasi Pembayaran';
   return normalized;
 };
