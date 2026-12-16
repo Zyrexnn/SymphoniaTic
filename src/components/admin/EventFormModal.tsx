@@ -47,7 +47,6 @@ export interface EventFormData {
   subtitle: string;
   openGate: string;
   address: string;
-  googleMapsUrl: string;
   organizer: string;
   salesEndAt: string;
   initialCatName: string;

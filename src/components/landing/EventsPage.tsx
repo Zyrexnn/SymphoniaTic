@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Search, X, MapPin, Calendar, ChevronRight, Ticket } from 'lucide-react';
-import { CONCERT_EVENTS, fetchEventsAPI, formatIDR } from './data';
+import { fetchEventsAPI, formatIDR } from './data';
 import { parseDate, MONTHS } from './Sections';
 import type { EventItem } from './data';
 import { Footer } from './Footer';
@@ -91,7 +91,7 @@ const EventsPageContent: React.FC = () => {
       setLiveEvents(data);
     } catch {
       setLiveEvents([]);
-      setFetchError('Gagal memuat jadwal konser dari server. Menampilkan katalog tersimpan.');
+      setFetchError('Gagal memuat jadwal konser dari server. Silakan coba lagi.');
     } finally {
       setIsLoading(false);
     }
@@ -101,10 +101,7 @@ const EventsPageContent: React.FC = () => {
     loadEvents();
   }, [loadEvents]);
 
-  const sourceEvents = useMemo(
-    () => (liveEvents.length > 0 ? liveEvents : CONCERT_EVENTS),
-    [liveEvents]
-  );
+  const sourceEvents = useMemo(() => liveEvents, [liveEvents]);
 
   const categories = useMemo(() => {
     return Array.from(
@@ -490,7 +487,7 @@ const EventsPageContent: React.FC = () => {
               </div>
             ))}
           </div>
-        ) : mainEvents.length > 0 ? (
+        ) : fetchError ? null : mainEvents.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
             {mainEvents.map((event) => (
               <ConcertCard
@@ -500,6 +497,18 @@ const EventsPageContent: React.FC = () => {
                 onToggleSave={() => toggleSave(event.id)}
               />
             ))}
+          </div>
+        ) : sourceEvents.length === 0 ? (
+          <div className="mx-auto max-w-md py-16 text-center rounded-none border border-[#DFDDD6] bg-white p-8">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center bg-[#EAE8E1] text-[#141413]">
+              <Calendar size={22} strokeWidth={1.6} aria-hidden="true" />
+            </span>
+            <h3 className="mt-5 font-display text-2xl font-extrabold tracking-tight text-[#141413]">
+              Belum ada konser tersedia
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-[#52514D]">
+              Jadwal pertunjukan baru akan segera diumumkan. Silakan periksa kembali dalam waktu dekat.
+            </p>
           </div>
         ) : (
           <div className="mx-auto max-w-md py-16 text-center rounded-none border border-[#DFDDD6] bg-white p-8">
