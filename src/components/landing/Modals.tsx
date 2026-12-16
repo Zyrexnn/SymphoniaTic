@@ -24,6 +24,7 @@ import {
   ArrowLeft,
   ArrowRight,
   RefreshCw,
+  XCircle,
 } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
@@ -31,6 +32,7 @@ import {
   createOrderAPI,
   syncOrderPaymentAPI,
   simulateSandboxPaymentAPI,
+  cancelOrderAPI,
   lookupTicketAPI,
   getEventSeatsAPI,
   getUserOrdersAPI,
@@ -53,6 +55,7 @@ import { countActiveEventTickets, computeCheckoutQuota } from '@/lib/checkoutQuo
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
 import { TextInputField, fieldInputLight } from '@/components/ui/form-controls';
 import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
+import { InfoAlert } from '@/components/ui/InfoAlert';
 import { SeatingPlanVisualizer, getCategoryTierMap, pickBestAdjacentSeats } from './SeatingPlanVisualizer';
 
 interface BookingProps {
@@ -105,6 +108,9 @@ export const BookingModal: React.FC<BookingProps> = ({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSyncingPayment, setIsSyncingPayment] = useState(false);
+  const [isCancellingOrder, setIsCancellingOrder] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [hasAutoSyncedTimeout, setHasAutoSyncedTimeout] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paymentInfoMessage, setPaymentInfoMessage] = useState<string | null>(null);
   const [paymentStep, setPaymentStep] = useState<'form' | 'payment'>('form');
@@ -127,6 +133,19 @@ export const BookingModal: React.FC<BookingProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [paymentStep]);
+
+  useEffect(() => {
+    if (
+      paymentStep === 'payment' &&
+      pendingOrder &&
+      countdownSeconds === 0 &&
+      !hasAutoSyncedTimeout &&
+      String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT'
+    ) {
+      setHasAutoSyncedTimeout(true);
+      void handleSyncPendingPayment(pendingOrder);
+    }
+  }, [paymentStep, pendingOrder, countdownSeconds, hasAutoSyncedTimeout]);
 
   useEffect(() => {
     if (initialDraft) {
@@ -395,6 +414,43 @@ export const BookingModal: React.FC<BookingProps> = ({
     } finally {
       setIsSyncingPayment(false);
     }
+  };
+
+  const handleCancelPendingOrder = async () => {
+    if (!pendingOrder || isCancellingOrder) return;
+    setIsCancellingOrder(true);
+    setErrorMessage(null);
+    setPaymentInfoMessage(null);
+    hideMidtransSnapPopup();
+    try {
+      const cancelRes = await cancelOrderAPI(pendingOrder.orderCode, pendingOrder.userEmail || userEmail.trim());
+      if (cancelRes.success && cancelRes.data) {
+        setPendingOrder(cancelRes.data);
+        setConfirmCancelOpen(false);
+        setPaymentInfoMessage(
+          cancelRes.message || 'Pesanan berhasil dibatalkan. Kuota tiket dan kursi telah dilepaskan.'
+        );
+        loadEventSeats();
+      } else {
+        setErrorMessage(cancelRes.message || 'Gagal membatalkan pesanan.');
+      }
+    } catch {
+      setErrorMessage('Gagal terhubung ke server untuk membatalkan pesanan.');
+    } finally {
+      setIsCancellingOrder(false);
+    }
+  };
+
+  const handleResetForNewOrder = () => {
+    hideMidtransSnapPopup();
+    setPaymentStep('form');
+    setPendingOrder(null);
+    setConfirmCancelOpen(false);
+    setHasAutoSyncedTimeout(false);
+    setErrorMessage(null);
+    setPaymentInfoMessage(null);
+    setSelectedSeats([]);
+    loadEventSeats();
   };
 
   const handleSandboxSimulate = async (action: 'settlement' | 'expire') => {
@@ -683,13 +739,44 @@ export const BookingModal: React.FC<BookingProps> = ({
             )}
 
             {paymentInfoMessage && (
-              <div
-                role="status"
-                className="p-4 bg-[#156E3F]/10 border border-[#156E3F] text-[#141413] text-sm rounded-none flex items-start gap-3"
-              >
-                <ShieldCheck className="w-5 h-5 shrink-0 text-[#156E3F] mt-0.5" aria-hidden="true" />
-                <span>{paymentInfoMessage}</span>
-              </div>
+              <InfoAlert
+                variant={String(pendingOrder.status).toUpperCase() === 'CANCELLED' ? 'info' : 'success'}
+                description={paymentInfoMessage}
+              />
+            )}
+
+            {countdownSeconds === 0 && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
+              <InfoAlert
+                variant="warning"
+                title="Batas Waktu Pembayaran Telah Berakhir"
+                description="Sesi pembayaran untuk pesanan ini telah habis. Periksa status terbaru atau buat pesanan baru agar kursi tidak tertahan."
+                action={
+                  <button
+                    type="button"
+                    onClick={handleResetForNewOrder}
+                    className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
+                  >
+                    Buat Pesanan Baru
+                  </button>
+                }
+              />
+            )}
+
+            {['CANCELLED', 'EXPIRED', 'FAILED'].includes(String(pendingOrder.status).toUpperCase()) && (
+              <InfoAlert
+                variant="danger"
+                title={`Pesanan ${pendingOrder.status}`}
+                description="Pesanan ini sudah tidak aktif dan kursi telah dikembalikan ke sistem. Silakan buat pesanan baru jika ingin memesan kembali."
+                action={
+                  <button
+                    type="button"
+                    onClick={handleResetForNewOrder}
+                    className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
+                  >
+                    Pilih Ulang Kursi
+                  </button>
+                }
+              />
             )}
 
             <div className="rounded-none border border-[#141413] bg-white overflow-hidden">
@@ -811,6 +898,49 @@ export const BookingModal: React.FC<BookingProps> = ({
                 <p className="text-[11px] text-[#6E6D68] m-0 leading-relaxed">
                   Kursi dan kuota Anda ditahan sementara hingga batas waktu pembayaran berakhir. Jika Anda menutup jendela ini, pesanan yang login tetap dapat dilanjutkan melalui halaman Dashboard Tiket Anda.
                 </p>
+
+                {String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
+                  <div className="pt-2 border-t border-[#DFDDD6] space-y-3">
+                    {!confirmCancelOpen ? (
+                      <button
+                        type="button"
+                        disabled={isSyncingPayment || isCancellingOrder}
+                        onClick={() => setConfirmCancelOpen(true)}
+                        className="w-full min-h-[42px] px-4 py-2 bg-white hover:bg-[#C81E1E]/10 text-[#C81E1E] border border-[#C81E1E] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+                      >
+                        <XCircle className="w-4 h-4" aria-hidden="true" />
+                        <span>Batalkan Pesanan Ini</span>
+                      </button>
+                    ) : (
+                      <div className="p-4 bg-[#C81E1E]/5 border border-[#C81E1E] space-y-3">
+                        <p className="text-xs font-bold text-[#C81E1E] m-0">
+                          Konfirmasi Pembatalan Pesanan
+                        </p>
+                        <p className="text-xs text-[#52514D] m-0 leading-relaxed">
+                          Yakin membatalkan pesanan <strong className="font-mono">{pendingOrder.orderCode}</strong>? Kursi yang dipilih dan kode promo akan langsung dilepaskan.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={isCancellingOrder}
+                            onClick={handleCancelPendingOrder}
+                            className="min-h-[40px] px-4 py-2 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                          >
+                            {isCancellingOrder ? 'Membatalkan...' : 'Ya, Batalkan Pesanan'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCancellingOrder}
+                            onClick={() => setConfirmCancelOpen(false)}
+                            className="min-h-[40px] px-4 py-2 bg-white text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                          >
+                            Tidak, Lanjut Bayar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {isMidtransSandboxMode() && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
                   <div className="p-4 bg-[#F4F3EF] border border-dashed border-[#141413] space-y-2.5">
@@ -1835,6 +1965,8 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   const [foundOrder, setFoundOrder] = useState<OrderRecord | null>(null);
   const [localOrders, setLocalOrders] = useState<OrderRecord[]>(orders);
   const [syncingCode, setSyncingCode] = useState<string | null>(null);
+  const [confirmCancelCode, setConfirmCancelCode] = useState<string | null>(null);
+  const [cancelEmailInput, setCancelEmailInput] = useState('');
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
@@ -1903,6 +2035,34 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
       }
     } catch {
       setSyncNotice('Gagal terhubung ke server untuk simulasi sandbox.');
+    } finally {
+      setSyncingCode(null);
+    }
+  };
+
+  const handleCancelDrawerOrder = async (target: OrderRecord, customEmail?: string) => {
+    if (syncingCode) return;
+    setSyncingCode(target.orderCode);
+    setSyncNotice(null);
+    hideMidtransSnapPopup();
+    try {
+      const res = await cancelOrderAPI(target.orderCode, customEmail || target.userEmail);
+      if (res.success && res.data) {
+        const updated: OrderRecord = res.data;
+        setSyncNotice(res.message || 'Pesanan berhasil dibatalkan.');
+        setConfirmCancelCode(null);
+        setCancelEmailInput('');
+        if (foundOrder && foundOrder.orderCode === updated.orderCode) {
+          setFoundOrder(updated);
+        }
+        setLocalOrders((prev) =>
+          prev.map((item) => (item.orderCode === updated.orderCode ? updated : item))
+        );
+      } else {
+        setSyncNotice(res.message || 'Gagal membatalkan pesanan.');
+      }
+    } catch {
+      setSyncNotice('Gagal terhubung ke server untuk membatalkan pesanan.');
     } finally {
       setSyncingCode(null);
     }
@@ -1993,15 +2153,18 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
             </div>
 
             {syncNotice && (
-              <p role="status" className="text-xs text-[#141413] bg-white border border-[#141413] p-2.5 m-0">
-                {syncNotice}
-              </p>
+              <InfoAlert variant="info" description={syncNotice} />
             )}
 
             {hasSearched && !isSearching && (
               foundOrder ? (() => {
                 const pending = isPendingPaymentStatus(foundOrder.status);
-                const inactive = isExpiredOrCancelledStatus(foundOrder.status) || foundOrder.status.toUpperCase() === 'REFUNDED';
+                const upperStatus = foundOrder.status.toUpperCase();
+                const inactive =
+                  isExpiredOrCancelledStatus(foundOrder.status) ||
+                  upperStatus === 'REFUNDED' ||
+                  upperStatus === 'REFUND_REQUESTED' ||
+                  foundOrder.eventStatus === 'CANCELLED';
                 return (
                   <div className="p-4 rounded-none bg-white border border-[#141413] space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -2037,6 +2200,46 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                         >
                           {syncingCode === foundOrder.orderCode ? 'Memeriksa...' : 'Periksa Status Pembayaran'}
                         </button>
+                        {confirmCancelCode === `search:${foundOrder.orderCode}` ? (
+                          <div className="p-3 bg-[#C81E1E]/5 border border-[#C81E1E] space-y-2">
+                            <p className="text-[11px] font-bold text-[#C81E1E] m-0">
+                              Konfirmasi Batal ({foundOrder.orderCode})
+                            </p>
+                            <input
+                              type="email"
+                              value={cancelEmailInput}
+                              onChange={(e) => setCancelEmailInput(e.target.value)}
+                              placeholder="Konfirmasi email pemesan"
+                              className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-[#141413] text-xs text-[#141413] rounded-none"
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleCancelDrawerOrder(foundOrder, cancelEmailInput.trim())}
+                                disabled={syncingCode === foundOrder.orderCode}
+                                className="flex-1 min-h-[36px] rounded-none bg-[#C81E1E] text-white text-[11px] font-bold uppercase tracking-wider"
+                              >
+                                Ya, Batalkan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setConfirmCancelCode(null); setCancelEmailInput(''); }}
+                                className="flex-1 min-h-[36px] rounded-none bg-white text-[#141413] border border-[#141413] text-[11px] font-bold uppercase tracking-wider"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => { setConfirmCancelCode(`search:${foundOrder.orderCode}`); setCancelEmailInput(''); }}
+                            disabled={syncingCode === foundOrder.orderCode}
+                            className="w-full min-h-[40px] rounded-none bg-white text-[#C81E1E] border border-[#C81E1E] text-xs font-bold uppercase tracking-wider hover:bg-[#C81E1E]/10 disabled:opacity-40"
+                          >
+                            Batalkan Pesanan
+                          </button>
+                        )}
                         {isMidtransSandboxMode() && (
                           <button
                             type="button"
@@ -2095,7 +2298,12 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
               <div className="space-y-3">
                 {localOrders.map((ord, idx) => {
                   const pending = isPendingPaymentStatus(ord.status);
-                  const inactive = isExpiredOrCancelledStatus(ord.status) || ord.status.toUpperCase() === 'REFUNDED';
+                  const upperStatus = ord.status.toUpperCase();
+                  const inactive =
+                    isExpiredOrCancelledStatus(ord.status) ||
+                    upperStatus === 'REFUNDED' ||
+                    upperStatus === 'REFUND_REQUESTED' ||
+                    ord.eventStatus === 'CANCELLED';
                   return (
                     <div key={ord.id || idx} className="p-4 rounded-none bg-white border border-[#DFDDD6]">
                       <div className="flex items-center justify-between gap-2 mb-2">
@@ -2126,7 +2334,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                           )}
                         </div>
                         {pending ? (
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
                             <button
                               type="button"
                               onClick={() => handleContinueDrawerPayment(ord)}
@@ -2142,6 +2350,14 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                               className="min-h-[38px] px-2.5 rounded-none bg-[#F4F3EF] text-[#141413] border border-[#141413] hover:bg-[#EAE8E1] text-xs font-bold transition-colors disabled:opacity-40"
                             >
                               {syncingCode === ord.orderCode ? '...' : 'Cek'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelCode(`list:${ord.orderCode}`)}
+                              disabled={syncingCode === ord.orderCode}
+                              className="min-h-[38px] px-2.5 rounded-none bg-white text-[#C81E1E] border border-[#C81E1E] hover:bg-[#C81E1E]/10 text-xs font-bold transition-colors disabled:opacity-40"
+                            >
+                              Batal
                             </button>
                             {isMidtransSandboxMode() && (
                               <button
@@ -2167,6 +2383,30 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                           </button>
                         )}
                       </div>
+                      {pending && confirmCancelCode === `list:${ord.orderCode}` && (
+                        <div className="mt-3 p-3 bg-[#C81E1E]/5 border border-[#C81E1E] space-y-2">
+                          <p className="text-[11px] text-[#141413] m-0">
+                            Batalkan pesanan <strong className="font-mono">{ord.orderCode}</strong> dan lepaskan kursi?
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCancelDrawerOrder(ord)}
+                              disabled={syncingCode === ord.orderCode}
+                              className="flex-1 min-h-[34px] rounded-none bg-[#C81E1E] text-white text-[11px] font-bold uppercase tracking-wider"
+                            >
+                              Ya, Batalkan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelCode(null)}
+                              className="flex-1 min-h-[34px] rounded-none bg-white text-[#141413] border border-[#141413] text-[11px] font-bold uppercase tracking-wider"
+                            >
+                              Kembali
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

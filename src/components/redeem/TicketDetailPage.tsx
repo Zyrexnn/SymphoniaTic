@@ -9,11 +9,24 @@ import {
   Check,
   ShieldCheck,
   RefreshCw,
+  CreditCard,
+  XCircle,
+  Mail,
+  Lock,
 } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
 import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
+import { InfoAlert } from '@/components/ui/InfoAlert';
+import { openMidtransSnapPopup } from '@/lib/midtrans';
 import { parseDateFlexible, parseTimeString } from '@/lib/timeUtils';
+import {
+  cancelOrderAPI,
+  syncOrderPaymentAPI,
+  resendETicketAPI,
+  withdrawRefundAPI,
+  getUserToken,
+} from '../landing/data';
 import type { OrderRecord } from '../landing/data';
 
 interface TicketDetailPageProps {
@@ -53,8 +66,16 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
   const [errorMessage, setErrorMessage] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [isWithdrawingRefund, setIsWithdrawingRefund] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelEmailInput, setCancelEmailInput] = useState('');
+  const [actionNotice, setActionNotice] = useState<{ variant: 'info' | 'warning' | 'danger' | 'success'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<number>(-1);
+  const hasUserToken = typeof window !== 'undefined' && Boolean(getUserToken());
 
   const tickets = useMemo(() => (foundOrder ? resolveOrderTickets(foundOrder) : []), [foundOrder]);
 
@@ -136,6 +157,103 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     }
   };
 
+  const handleSyncPayment = async () => {
+    if (!foundOrder || isSyncing) return;
+    setIsSyncing(true);
+    setActionNotice(null);
+    try {
+      const res = await syncOrderPaymentAPI(foundOrder.orderCode);
+      if (res.success && res.data) {
+        setFoundOrder(res.data);
+        setActionNotice({
+          variant: String(res.data.status).toUpperCase() === 'ISSUED' ? 'success' : 'info',
+          text: res.message || 'Status pembayaran berhasil diperbarui.',
+        });
+      } else {
+        setActionNotice({ variant: 'danger', text: res.message || 'Gagal memeriksa status pembayaran.' });
+      }
+    } catch {
+      setActionNotice({ variant: 'danger', text: 'Gagal terhubung ke server untuk memeriksa status.' });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleContinuePayment = () => {
+    if (!foundOrder) return;
+    openMidtransSnapPopup(foundOrder.snapToken || '', foundOrder.snapRedirectUrl, {
+      onSuccess: () => void handleSyncPayment(),
+      onPending: () => void handleSyncPayment(),
+      onClose: () => void handleSyncPayment(),
+    });
+  };
+
+  const handleCancelOrder = async () => {
+    if (!foundOrder || isCancelling) return;
+    const emailToSend = cancelEmailInput.trim() || (!hasUserToken ? '' : foundOrder.userEmail);
+    if (!hasUserToken && !emailToSend) {
+      setActionNotice({ variant: 'warning', text: 'Masukkan alamat email pemesan untuk mengonfirmasi pembatalan pesanan.' });
+      return;
+    }
+    setIsCancelling(true);
+    setActionNotice(null);
+    try {
+      const res = await cancelOrderAPI(foundOrder.orderCode, emailToSend || undefined);
+      if (res.success && res.data) {
+        setFoundOrder(res.data);
+        setShowCancelConfirm(false);
+        setActionNotice({
+          variant: 'info',
+          text: res.message || 'Pesanan berhasil dibatalkan. Kuota tiket dan kursi telah dilepaskan.',
+        });
+      } else {
+        setActionNotice({ variant: 'danger', text: res.message || 'Gagal membatalkan pesanan.' });
+      }
+    } catch {
+      setActionNotice({ variant: 'danger', text: 'Gagal terhubung ke server untuk membatalkan pesanan.' });
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  const handleResendETicket = async () => {
+    if (!foundOrder || isResending) return;
+    setIsResending(true);
+    setActionNotice(null);
+    try {
+      const res = await resendETicketAPI(foundOrder.orderCode);
+      if (res.success) {
+        setActionNotice({ variant: 'success', text: res.message || 'E-Ticket berhasil dikirim ulang ke email Anda.' });
+      } else {
+        setActionNotice({ variant: 'danger', text: res.message || 'Gagal mengirim ulang E-Ticket.' });
+      }
+    } catch {
+      setActionNotice({ variant: 'danger', text: 'Gagal terhubung ke server saat mengirim ulang E-Ticket.' });
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  const handleWithdrawRefund = async () => {
+    if (!foundOrder || isWithdrawingRefund) return;
+    const emailToSend = cancelEmailInput.trim() || foundOrder.userEmail;
+    setIsWithdrawingRefund(true);
+    setActionNotice(null);
+    try {
+      const res = await withdrawRefundAPI(foundOrder.orderCode, emailToSend);
+      if (res.success) {
+        await fetchTicketData(foundOrder.orderCode);
+        setActionNotice({ variant: 'success', text: res.message || 'Pengajuan refund berhasil dibatalkan. Tiket kembali aktif.' });
+      } else {
+        setActionNotice({ variant: 'danger', text: res.message || 'Gagal membatalkan pengajuan refund.' });
+      }
+    } catch {
+      setActionNotice({ variant: 'danger', text: 'Gagal terhubung ke server saat membatalkan pengajuan refund.' });
+    } finally {
+      setIsWithdrawingRefund(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#F4F3EF] text-[#141413] flex flex-col items-center justify-center gap-4">
@@ -166,16 +284,19 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     );
   }
 
-  const isPendingPayment = foundOrder.status === 'PENDING_PAYMENT';
-  const isCheckedIn = foundOrder.status === 'CHECKED_IN';
-  const isRefundRequested = foundOrder.status === 'REFUND_REQUESTED';
+  const normStatus = String(foundOrder.status || '').toUpperCase();
+  const isPendingPayment = normStatus === 'PENDING_PAYMENT';
+  const isCheckedIn = normStatus === 'CHECKED_IN';
+  const isRefundRequested = normStatus === 'REFUND_REQUESTED';
   const isRefunded =
-    foundOrder.status === 'REFUNDED' ||
-    foundOrder.status === 'CANCELLED' ||
-    foundOrder.status === 'EXPIRED' ||
-    foundOrder.status === 'FAILED';
+    normStatus === 'REFUNDED' ||
+    normStatus === 'CANCELLED' ||
+    normStatus === 'EXPIRED' ||
+    normStatus === 'FAILED';
   const isExpired = isConcertExpired(foundOrder);
   const isTicketExpired = isExpired && !isCheckedIn && !isPendingPayment;
+  const isEventCancelled = foundOrder.eventStatus === 'CANCELLED';
+  const canShowQRAndDownload = !isPendingPayment && !isRefunded && !isRefundRequested && !isEventCancelled;
 
   return (
     <div className="min-h-screen bg-[#F4F3EF] text-[#141413] pb-24 md:pb-16 relative font-sans">
@@ -308,6 +429,171 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
             </div>
           </div>
 
+          {actionNotice && (
+            <InfoAlert
+              variant={actionNotice.variant}
+              description={actionNotice.text}
+            />
+          )}
+
+          {isPendingPayment && (
+            <InfoAlert
+              variant="warning"
+              title="Pesanan Menunggu Pembayaran"
+              description={
+                <span>
+                  Kursi dan kuota Anda ditahan sementara. Selesaikan pembayaran melalui Midtrans agar QR Code dan E-Ticket resmi dapat diterbitkan.
+                  {foundOrder.paymentExpiredAt && (
+                    <span className="block mt-1 font-mono text-[11px] font-bold">
+                      Batas waktu: {new Date(foundOrder.paymentExpiredAt).toLocaleString('id-ID')}
+                    </span>
+                  )}
+                </span>
+              }
+              action={
+                <div className="flex flex-wrap gap-2">
+                  {(foundOrder.snapToken || foundOrder.snapRedirectUrl) && (
+                    <button
+                      type="button"
+                      onClick={handleContinuePayment}
+                      disabled={isSyncing || isCancelling}
+                      className="min-h-[42px] px-4 py-2 bg-[#141413] text-[#D4FF2A] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center gap-1.5 hover:bg-[#2A2A27] disabled:opacity-40"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Lanjutkan Pembayaran</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSyncPayment}
+                    disabled={isSyncing || isCancelling}
+                    className="min-h-[42px] px-4 py-2 bg-[#D4FF2A] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center gap-1.5 hover:bg-[#C2EE1A] disabled:opacity-40"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{isSyncing ? 'Memeriksa...' : 'Periksa Status'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCancelConfirm((prev) => !prev)}
+                    disabled={isSyncing || isCancelling}
+                    className="min-h-[42px] px-4 py-2 bg-white text-[#C81E1E] border border-[#C81E1E] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center gap-1.5 hover:bg-[#C81E1E]/10 disabled:opacity-40"
+                  >
+                    <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Batalkan Pesanan</span>
+                  </button>
+                </div>
+              }
+            />
+          )}
+
+          {isPendingPayment && showCancelConfirm && (
+            <div className="p-5 bg-white border-2 border-[#C81E1E] rounded-none space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#C81E1E] m-0">
+                Konfirmasi Pembatalan Pesanan {foundOrder.orderCode}
+              </p>
+              <p className="text-xs text-[#52514D] m-0 leading-relaxed">
+                Pesanan yang dibatalkan tidak dapat diaktifkan kembali. Kursi dan kode promo akan langsung dilepaskan agar dapat digunakan kembali.
+              </p>
+              {!hasUserToken && (
+                <div>
+                  <label htmlFor="ticket-cancel-email" className="block text-[11px] font-bold uppercase tracking-wider text-[#141413] mb-1">
+                    Konfirmasi Email Pemesan
+                  </label>
+                  <input
+                    id="ticket-cancel-email"
+                    type="email"
+                    value={cancelEmailInput}
+                    onChange={(e) => setCancelEmailInput(e.target.value)}
+                    placeholder="nama@email.com"
+                    className="w-full sm:max-w-sm min-h-[42px] px-3 py-2 bg-[#F4F3EF] border border-[#141413] text-xs text-[#141413] rounded-none"
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleCancelOrder}
+                  disabled={isCancelling}
+                  className="min-h-[40px] px-4 py-2 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                >
+                  {isCancelling ? 'Membatalkan...' : 'Ya, Batalkan Pesanan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCancelConfirm(false)}
+                  disabled={isCancelling}
+                  className="min-h-[40px] px-4 py-2 bg-[#F4F3EF] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                >
+                  Kembali
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isRefundRequested && (
+            <InfoAlert
+              variant="warning"
+              title="Pengajuan Refund Sedang Diproses"
+              description="Selama pengajuan refund ditinjau tim kami, QR Code tiket dinonaktifkan sementara. Anda dapat membatalkan pengajuan jika berubah pikiran."
+              action={
+                hasUserToken ? (
+                  <button
+                    type="button"
+                    onClick={handleWithdrawRefund}
+                    disabled={isWithdrawingRefund}
+                    className="min-h-[40px] px-4 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                  >
+                    {isWithdrawingRefund ? 'Memproses...' : 'Batalkan Pengajuan Refund'}
+                  </button>
+                ) : (
+                  <a
+                    href={`/refund?orderCode=${encodeURIComponent(foundOrder.orderCode)}`}
+                    className="min-h-[40px] px-4 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center"
+                  >
+                    Cek Status Refund
+                  </a>
+                )
+              }
+            />
+          )}
+
+          {isRefunded && !isEventCancelled && (
+            <InfoAlert
+              variant="danger"
+              title={`Tiket Tidak Berlaku (${normStatus})`}
+              description="Pesanan ini telah dibatalkan, kedaluwarsa, atau selesai direfund. QR Code dan pencetakan pass telah dinonaktifkan."
+              action={
+                <a
+                  href="/events"
+                  className="min-h-[40px] px-4 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center"
+                >
+                  Lihat Jadwal Konser Lain
+                </a>
+              }
+            />
+          )}
+
+          {canShowQRAndDownload && !isCheckedIn && !isTicketExpired && (
+            <InfoAlert
+              variant="info"
+              title="Panduan Masuk Gate Venue"
+              description="Hadir minimal 30 menit sebelum waktu Open Gate. Siapkan QR Code di bawah atau unduh salinan PDF/PNG agar tetap bisa dipindai saat sinyal seluler lemah."
+              action={
+                hasUserToken ? (
+                  <button
+                    type="button"
+                    onClick={handleResendETicket}
+                    disabled={isResending}
+                    className="min-h-[40px] px-3.5 py-2 bg-white border border-[#141413] text-[#141413] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center gap-1.5 hover:bg-[#EAE8E1] disabled:opacity-40"
+                  >
+                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isResending ? 'Mengirim...' : 'Kirim Ulang ke Email'}</span>
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+
           <TicketPassSwitcher tickets={tickets} activeTab={activeTab} onChangeTab={setActiveTab} />
 
           <div className="rounded-none border border-[#141413] bg-white overflow-hidden">
@@ -369,26 +655,34 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
                   </div>
                 </div>
 
-                <div className="pt-8 flex flex-col sm:flex-row sm:items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleDownloadPDF}
-                    disabled={isDownloading}
-                    className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-none bg-[#D4FF2A] border border-[#141413] text-[#141413] font-bold text-xs uppercase tracking-wider hover:bg-[#C2EE1A] transition-colors disabled:opacity-50"
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>{tickets.length > 1 ? `Cetak ${tickets.length} Tiket (PDF)` : 'Cetak PDF'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadImage}
-                    disabled={isDownloading}
-                    className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-none bg-[#141413] text-[#F4F3EF] font-bold text-xs uppercase tracking-wider hover:bg-[#2A2A28] transition-colors disabled:opacity-50"
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>{activeTicket?.seatCode ? `Simpan PNG (${activeTicket.seatCode})` : 'Simpan PNG'}</span>
-                  </button>
-                </div>
+                {canShowQRAndDownload ? (
+                  <div className="pt-8 flex flex-col sm:flex-row sm:items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleDownloadPDF}
+                      disabled={isDownloading}
+                      className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-none bg-[#D4FF2A] border border-[#141413] text-[#141413] font-bold text-xs uppercase tracking-wider hover:bg-[#C2EE1A] transition-colors disabled:opacity-50"
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      <span>{tickets.length > 1 ? `Cetak ${tickets.length} Tiket (PDF)` : 'Cetak PDF'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadImage}
+                      disabled={isDownloading}
+                      className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-none bg-[#141413] text-[#F4F3EF] font-bold text-xs uppercase tracking-wider hover:bg-[#2A2A28] transition-colors disabled:opacity-50"
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      <span>{activeTicket?.seatCode ? `Simpan PNG (${activeTicket.seatCode})` : 'Simpan PNG'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="pt-6 border-t border-[#DFDDD6] mt-6">
+                    <p className="text-xs text-[#52514D] m-0 leading-relaxed">
+                      Unduhan E-Ticket (PDF/PNG) hanya tersedia untuk tiket dengan status aktif dan lunas.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div
@@ -396,37 +690,53 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
                   isTicketExpired ? 'opacity-70' : ''
                 }`}
               >
-                <div className="p-3 bg-white border border-[#141413] rounded-none inline-block relative">
-                  <QRCodeCanvas
-                    value={activeTicket?.qrCode || foundOrder.qrCode || foundOrder.orderCode}
-                    size={164}
-                    level="H"
-                    bgColor="#FFFFFF"
-                    fgColor="#141413"
-                  />
-                  {isTicketExpired && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-[#141413]/80 rounded-none">
-                      <span className="bg-[#C81E1E] px-3 py-1.5 text-xs font-mono font-bold tracking-widest text-white uppercase">
-                        EXPIRED
-                      </span>
+                {canShowQRAndDownload ? (
+                  <>
+                    <div className="p-3 bg-white border border-[#141413] rounded-none inline-block relative">
+                      <QRCodeCanvas
+                        value={activeTicket?.qrCode || foundOrder.qrCode || foundOrder.orderCode}
+                        size={164}
+                        level="H"
+                        bgColor="#FFFFFF"
+                        fgColor="#141413"
+                      />
+                      {isTicketExpired && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-[#141413]/80 rounded-none">
+                          <span className="bg-[#C81E1E] px-3 py-1.5 text-xs font-mono font-bold tracking-widest text-white uppercase">
+                            EXPIRED
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-                <div className="text-center">
-                  <span className="text-[11px] font-mono uppercase tracking-widest text-[#6E6D68] block">
-                    {activeTicket?.seatCode ? `Kode Pass Kursi ${activeTicket.seatCode}` : 'Kode Scanner Gate'}
-                  </span>
-                  <span className="text-sm font-mono font-bold text-[#141413] tracking-wider block mt-1 break-all">
-                    {activeTicket?.seatCode ? `${foundOrder.orderCode}-${activeTicket.seatCode}` : foundOrder.orderCode}
-                  </span>
-                  <p className="text-xs text-[#52514D] mt-2 max-w-[220px] leading-relaxed">
-                    {isTicketExpired
-                      ? 'Acara konser telah berakhir. Tiket ini tidak lagi dapat digunakan.'
-                      : activeTicket && tickets.length > 1
-                      ? 'QR Code ini dapat dipindai mandiri untuk kursi ini jika pengunjung datang terpisah.'
-                      : 'Tunjukkan QR Code ini di gerbang masuk venue saat Open Gate.'}
-                  </p>
-                </div>
+                    <div className="text-center">
+                      <span className="text-[11px] font-mono uppercase tracking-widest text-[#6E6D68] block">
+                        {activeTicket?.seatCode ? `Kode Pass Kursi ${activeTicket.seatCode}` : 'Kode Scanner Gate'}
+                      </span>
+                      <span className="text-sm font-mono font-bold text-[#141413] tracking-wider block mt-1 break-all">
+                        {activeTicket?.seatCode ? `${foundOrder.orderCode}-${activeTicket.seatCode}` : foundOrder.orderCode}
+                      </span>
+                      <p className="text-xs text-[#52514D] mt-2 max-w-[220px] leading-relaxed">
+                        {isTicketExpired
+                          ? 'Acara konser telah berakhir. Tiket ini tidak lagi dapat digunakan.'
+                          : activeTicket && tickets.length > 1
+                          ? 'QR Code ini dapat dipindai mandiri untuk kursi ini jika pengunjung datang terpisah.'
+                          : 'Tunjukkan QR Code ini di gerbang masuk venue saat Open Gate.'}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="p-6 bg-white border border-dashed border-[#141413] rounded-none flex flex-col items-center gap-3 max-w-[240px]">
+                    <Lock className="w-8 h-8 text-[#6E6D68]" strokeWidth={1.6} aria-hidden="true" />
+                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#141413]">
+                      {isPendingPayment ? 'QR Terkunci (Belum Lunas)' : 'QR Tidak Berlaku'}
+                    </span>
+                    <p className="text-xs text-[#52514D] m-0 leading-relaxed">
+                      {isPendingPayment
+                        ? 'QR Code gate akan terbit otomatis setelah pembayaran Midtrans Anda terverifikasi.'
+                        : 'Tiket berstatus non-aktif tidak dapat dipindai di gerbang venue.'}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
