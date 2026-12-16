@@ -19,13 +19,14 @@ import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/t
 import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
 import { InfoAlert } from '@/components/ui/InfoAlert';
 import { openMidtransSnapPopup } from '@/lib/midtrans';
-import { parseDateFlexible, parseTimeString } from '@/lib/timeUtils';
+import { isConcertExpiredAt as isConcertExpired } from '@/lib/ticketExpiry';
 import {
   cancelOrderAPI,
   syncOrderPaymentAPI,
   resendETicketAPI,
   withdrawRefundAPI,
   getUserToken,
+  getUserOrderByCodeAPI,
 } from '../landing/data';
 import type { OrderRecord } from '../landing/data';
 
@@ -33,30 +34,6 @@ interface TicketDetailPageProps {
   orderCode?: string;
   code?: string;
 }
-
-const isConcertExpired = (order?: OrderRecord | null): boolean => {
-  if (!order || !order.date) return false;
-  const parsedDate = parseDateFlexible(order.date);
-  if (!parsedDate) {
-    const d = new Date(order.date);
-    return !isNaN(d.getTime()) && d.getTime() < Date.now();
-  }
-
-  const year = parseInt(parsedDate.year, 10);
-  const month = parsedDate.monthIndex;
-  const day = parseInt(parsedDate.day, 10);
-
-  if (order.eventTime) {
-    const parsedTime = parseTimeString(order.eventTime);
-    if (parsedTime) {
-      const concertEnd = new Date(year, month, day, parsedTime.hours + 3, parsedTime.minutes, 0);
-      return concertEnd.getTime() < Date.now();
-    }
-  }
-
-  const endOfDay = new Date(year, month, day, 23, 59, 59);
-  return endOfDay.getTime() < Date.now();
-};
 
 export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, code }) => {
   const initialCode = orderCode || code || '';
@@ -110,6 +87,17 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     setErrorMessage('');
     try {
       const { lookupTicketAPI } = await import('../landing/data');
+      if (hasUserToken) {
+        try {
+          const authedRes = await getUserOrderByCodeAPI(targetCode);
+          if (authedRes.success && authedRes.data) {
+            setFoundOrder(authedRes.data);
+            return;
+          }
+        } catch {
+          // Lanjutkan ke lookup publik jika sesi user tidak berlaku atau gagal
+        }
+      }
       const res = await lookupTicketAPI(targetCode);
       if (res.success && res.data) {
         setFoundOrder(res.data);

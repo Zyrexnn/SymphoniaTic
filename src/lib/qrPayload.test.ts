@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeTicketScanPayload } from './qrPayload.ts';
+import { normalizeTicketScanPayload, buildTicketPath } from './qrPayload.ts';
 
 describe('normalizeTicketScanPayload', () => {
   it('strips QR- prefix and trims whitespace with uppercase normalization', () => {
@@ -33,5 +33,12 @@ describe('normalizeTicketScanPayload', () => {
 
   it('returns empty string for blank inputs', () => {
     assert.equal(normalizeTicketScanPayload('   '), '');
+  });
+});
+
+describe('buildTicketPath', () => {
+  it('encodes unsafe characters in ticket codes', () => {
+    assert.equal(buildTicketPath('SYM-ABC123'), '/ticket/SYM-ABC123');
+    assert.equal(buildTicketPath('SYM/../admin?x=1'), '/ticket/SYM%2F..%2Fadmin%3Fx%3D1');
   });
 });
