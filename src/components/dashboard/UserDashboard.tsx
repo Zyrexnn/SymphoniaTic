@@ -8,10 +8,12 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
   getUserDashboardSummaryAPI, getUserOrdersAPI, getUserRefundsAPI,
-  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, formatIDR,
+  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, syncOrderPaymentAPI, formatIDR,
   isEWalletPaymentMethod, formatPaymentMethodLabel, defaultBankNameFromPaymentMethod, maskPaymentAccount,
 } from '@/components/landing/data';
 import type { UserDashboardSummary, OrderRecord, RefundRecord, PromotionItem } from '@/components/landing/data';
+import { openMidtransSnapPopup } from '@/lib/midtrans';
+import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
 import { TextInputField, fieldInputLight, FormField } from '@/components/ui/form-controls';
@@ -19,16 +21,19 @@ import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
 
 type Tab = 'summary' | 'orders' | 'refunds' | 'profile';
 
-const ORDER_STATUSES = ['ISSUED', 'VERIFIED', 'CHECKED_IN', 'REMINDED', 'REFUND_REQUESTED', 'REFUNDED', 'CANCELLED'];
+const ORDER_STATUSES = ['PENDING_PAYMENT', 'ISSUED', 'VERIFIED', 'CHECKED_IN', 'REMINDED', 'REFUND_REQUESTED', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'FAILED'];
 
 const STATUS_CONFIG: Record<string, { label: string; style: string }> = {
+  PENDING_PAYMENT: { label: 'Menunggu Pembayaran', style: 'border-[#8A5A00]/45 text-[#8A5A00] bg-[#8A5A00]/10' },
   ISSUED: { label: 'Aktif / Tiket Terbit', style: 'border-[#156E3F]/35 text-[#156E3F] bg-[#156E3F]/10' },
   VERIFIED: { label: 'Terverifikasi Gate', style: 'border-[#141413] text-[#141413] bg-[#D4FF2A]' },
   CHECKED_IN: { label: 'Sudah Check-In', style: 'border-[#156E3F]/35 text-[#156E3F] bg-[#156E3F]/10' },
   REMINDED: { label: 'Pengingat Dikirim', style: 'border-[#8A5A00]/35 text-[#8A5A00] bg-[#8A5A00]/10' },
   REFUND_REQUESTED: { label: 'Menunggu Refund', style: 'border-[#8A5A00]/35 text-[#8A5A00] bg-[#8A5A00]/10' },
   REFUNDED: { label: 'Direfund', style: 'border-[#C81E1E]/35 text-[#C81E1E] bg-[#C81E1E]/10' },
+  EXPIRED: { label: 'Kedaluwarsa', style: 'border-[#DFDDD6] text-[#52514D] bg-[#EAE8E1]' },
   CANCELLED: { label: 'Dibatalkan', style: 'border-[#DFDDD6] text-[#52514D] bg-[#EAE8E1]' },
+  FAILED: { label: 'Gagal', style: 'border-[#C81E1E]/35 text-[#C81E1E] bg-[#C81E1E]/10' },
 };
 
 const REFUND_STATUS_CONFIG: Record<string, { label: string; style: string; step: number }> = {
@@ -516,13 +521,46 @@ function TicketCard({
   order,
   onOpenModal,
   onRequestRefund,
+  onPaymentUpdated,
 }: {
   order: OrderRecord;
   onOpenModal: (order: OrderRecord) => void;
   onRequestRefund?: (order: OrderRecord) => void;
+  onPaymentUpdated?: (msg?: string) => void;
 }) {
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const isPendingPayment = isPendingPaymentStatus(order.status);
+  const isInactivePayment = isExpiredOrCancelledStatus(order.status);
+
+  const handleSyncPayment = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncOrderPaymentAPI(order.orderCode);
+      if (onPaymentUpdated) {
+        onPaymentUpdated(res?.message);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleContinuePayment = () => {
+    openMidtransSnapPopup(order.snapToken || '', order.snapRedirectUrl, {
+      onSuccess: () => {
+        void handleSyncPayment();
+      },
+      onPending: () => {
+        void handleSyncPayment();
+      },
+      onClose: () => {
+        void handleSyncPayment();
+      },
+    });
+  };
 
   const copyCode = () => {
     navigator.clipboard.writeText(order.orderCode);
@@ -629,71 +667,113 @@ function TicketCard({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-1.5 bg-[#F4F3EF] border border-[#DFDDD6] rounded-none flex items-center justify-center shrink-0">
-              <QRCodeSVG value={order.qrCode || order.orderCode} size={48} level="M" fgColor="#141413" />
-            </div>
-            <div className="flex flex-col">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-mono font-bold text-[#141413] tracking-wider">{order.orderCode}</span>
-                <button
-                  type="button"
-                  onClick={copyCode}
-                  aria-label="Salin kode pesanan"
-                  className="h-9 w-9 inline-flex items-center justify-center text-[#52514D] hover:text-[#141413] rounded-none"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5 text-[#156E3F]" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-                </button>
-              </div>
-              <span className="text-xs text-[#6E6D68]">Scan di gate konser</span>
-            </div>
+        {isPendingPayment ? (
+          <div className="p-3.5 bg-[#8A5A00]/10 border border-[#8A5A00] text-xs text-[#141413] flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#8A5A00] shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Pembayaran melalui Midtrans belum selesai. Selesaikan pembayaran sebelum batas waktu habis agar kursi tidak dilepaskan otomatis.
+            </span>
           </div>
+        ) : isInactivePayment ? (
+          <div className="p-3.5 bg-[#EAE8E1] border border-[#DFDDD6] text-xs text-[#52514D]">
+            Pesanan ini sudah tidak aktif ({order.status}). Kursi dan kuota telah dilepaskan kembali.
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-1.5 bg-[#F4F3EF] border border-[#DFDDD6] rounded-none flex items-center justify-center shrink-0">
+                <QRCodeSVG value={order.qrCode || order.orderCode} size={48} level="M" fgColor="#141413" />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-mono font-bold text-[#141413] tracking-wider">{order.orderCode}</span>
+                  <button
+                    type="button"
+                    onClick={copyCode}
+                    aria-label="Salin kode pesanan"
+                    className="h-9 w-9 inline-flex items-center justify-center text-[#52514D] hover:text-[#141413] rounded-none"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-[#156E3F]" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                  </button>
+                </div>
+                <span className="text-xs text-[#6E6D68]">Scan di gate konser</span>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenModal(order)}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-bold uppercase tracking-wider text-[#141413] border border-[#141413] bg-[#F4F3EF] hover:bg-[#141413] hover:text-[#D4FF2A] rounded-none transition-colors"
-          >
-            <Eye className="w-4 h-4" strokeWidth={1.8} aria-hidden="true" />
-            <span>Buka QR Gate</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => onOpenModal(order)}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-bold uppercase tracking-wider text-[#141413] border border-[#141413] bg-[#F4F3EF] hover:bg-[#141413] hover:text-[#D4FF2A] rounded-none transition-colors"
+            >
+              <Eye className="w-4 h-4" strokeWidth={1.8} aria-hidden="true" />
+              <span>Buka QR Gate</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="p-4 bg-[#F4F3EF] border-t border-[#DFDDD6] flex flex-wrap gap-2.5">
-        <button
-          type="button"
-          onClick={dlPNG}
-          disabled={!!downloading}
-          className="flex-1 min-w-[110px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#141413] bg-white border border-[#141413] hover:bg-[#EAE8E1] rounded-none transition-colors disabled:opacity-40"
-        >
-          <Download className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
-          <span>{downloading === 'PNG' ? '...' : 'PNG Pass'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={dlPDF}
-          disabled={!!downloading}
-          className="flex-1 min-w-[110px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#141413] bg-[#D4FF2A] border border-[#141413] hover:bg-[#C2EE1A] rounded-none transition-colors disabled:opacity-40"
-        >
-          <Download className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
-          <span>{downloading === 'PDF' ? '...' : 'PDF Document'}</span>
-        </button>
-        {onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(order.status.toUpperCase()) && (
-          <button
-            type="button"
-            onClick={() => onRequestRefund(order)}
-            className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider rounded-none transition-colors ${
-              order.eventStatus === 'CANCELLED'
-                ? 'text-white bg-[#C81E1E] border border-[#C81E1E] hover:bg-[#A01616]'
-                : 'text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E] hover:text-white'
-            }`}
-          >
-            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
-            <span>{order.eventStatus === 'CANCELLED' ? 'Konser Dibatalkan — Klaim Refund Penuh' : 'Ajukan Refund'}</span>
-          </button>
-        )}
+        {isPendingPayment ? (
+          <>
+            <button
+              type="button"
+              onClick={handleContinuePayment}
+              disabled={!order.snapToken && !order.snapRedirectUrl}
+              className="flex-1 min-w-[160px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-[#141413] bg-[#D4FF2A] border border-[#141413] hover:bg-[#C2EE1A] rounded-none transition-colors disabled:opacity-40"
+            >
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              <span>Lanjutkan Pembayaran</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSyncPayment}
+              disabled={syncing}
+              className="flex-1 min-w-[140px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-[#141413] bg-white border border-[#141413] hover:bg-[#EAE8E1] rounded-none transition-colors disabled:opacity-40"
+            >
+              {syncing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>{syncing ? 'Memeriksa...' : 'Periksa Status'}</span>
+            </button>
+          </>
+        ) : !isInactivePayment ? (
+          <>
+            <button
+              type="button"
+              onClick={dlPNG}
+              disabled={!!downloading}
+              className="flex-1 min-w-[110px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#141413] bg-white border border-[#141413] hover:bg-[#EAE8E1] rounded-none transition-colors disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              <span>{downloading === 'PNG' ? '...' : 'PNG Pass'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={dlPDF}
+              disabled={!!downloading}
+              className="flex-1 min-w-[110px] min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#141413] bg-[#D4FF2A] border border-[#141413] hover:bg-[#C2EE1A] rounded-none transition-colors disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              <span>{downloading === 'PDF' ? '...' : 'PDF Document'}</span>
+            </button>
+            {onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(order.status.toUpperCase()) && (
+              <button
+                type="button"
+                onClick={() => onRequestRefund(order)}
+                className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider rounded-none transition-colors ${
+                  order.eventStatus === 'CANCELLED'
+                    ? 'text-white bg-[#C81E1E] border border-[#C81E1E] hover:bg-[#A01616]'
+                    : 'text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E] hover:text-white'
+                }`}
+              >
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+                <span>{order.eventStatus === 'CANCELLED' ? 'Konser Dibatalkan — Klaim Refund Penuh' : 'Ajukan Refund'}</span>
+              </button>
+            )}
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -702,6 +782,7 @@ function TicketCard({
 function SummaryPanel({ onSelectTab }: { onSelectTab: (t: Tab) => void }) {
   const [summary, setSummary] = useState<UserDashboardSummary | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [pendingOrders, setPendingOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<OrderRecord | null>(null);
@@ -717,6 +798,7 @@ function SummaryPanel({ onSelectTab }: { onSelectTab: (t: Tab) => void }) {
       if (sumRes.success && sumRes.data) setSummary(sumRes.data);
       if (ordRes.success && Array.isArray(ordRes.data)) {
         setOrders(ordRes.data.filter((o) => ['ISSUED', 'VERIFIED', 'REMINDED'].includes(o.status)));
+        setPendingOrders(ordRes.data.filter((o) => isPendingPaymentStatus(o.status)));
       }
       if (!sumRes.success && !ordRes.success) {
         setError('Gagal memuat ringkasan tiket akun Anda.');
@@ -758,6 +840,32 @@ function SummaryPanel({ onSelectTab }: { onSelectTab: (t: Tab) => void }) {
 
   return (
     <div className="flex flex-col gap-8">
+      {pendingOrders.length > 0 && (
+        <div
+          role="status"
+          className="p-4 sm:p-5 bg-[#8A5A00]/10 border border-[#8A5A00] rounded-none flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-[#8A5A00] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="text-xs font-mono font-bold uppercase tracking-wider text-[#8A5A00] m-0">
+                {pendingOrders.length} Pesanan Menunggu Pembayaran
+              </p>
+              <p className="text-xs sm:text-sm text-[#141413] mt-1 mb-0">
+                Selesaikan pembayaran untuk <strong className="font-mono">{pendingOrders[0].orderCode}</strong> ({pendingOrders[0].eventTitle}) sebelum batas waktu habis agar kursi tidak dilepaskan otomatis.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectTab('orders')}
+            className="min-h-[44px] px-4 py-2.5 bg-[#D4FF2A] hover:bg-[#C2EE1A] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none shrink-0 transition-colors"
+          >
+            Lihat &amp; Bayar Sekarang
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-[#DFDDD6] border border-[#DFDDD6]">
         <KPICard
           icon={ShoppingBag}
@@ -1027,6 +1135,10 @@ function OrdersPanel() {
               order={o}
               onOpenModal={(ord) => setSelectedTicket(ord)}
               onRequestRefund={(ord) => setRefundOrder(ord)}
+              onPaymentUpdated={(msg) => {
+                if (msg) setRefundSuccessMsg(msg);
+                load();
+              }}
             />
           ))}
         </div>

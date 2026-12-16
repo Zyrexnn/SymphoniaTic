@@ -166,11 +166,16 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     );
   }
 
+  const isPendingPayment = foundOrder.status === 'PENDING_PAYMENT';
   const isCheckedIn = foundOrder.status === 'CHECKED_IN';
   const isRefundRequested = foundOrder.status === 'REFUND_REQUESTED';
-  const isRefunded = foundOrder.status === 'REFUNDED' || foundOrder.status === 'CANCELLED';
+  const isRefunded =
+    foundOrder.status === 'REFUNDED' ||
+    foundOrder.status === 'CANCELLED' ||
+    foundOrder.status === 'EXPIRED' ||
+    foundOrder.status === 'FAILED';
   const isExpired = isConcertExpired(foundOrder);
-  const isTicketExpired = isExpired && !isCheckedIn;
+  const isTicketExpired = isExpired && !isCheckedIn && !isPendingPayment;
 
   return (
     <div className="min-h-screen bg-[#F4F3EF] text-[#141413] pb-24 md:pb-16 relative font-sans">
@@ -247,6 +252,8 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
             <div className="flex items-start gap-3">
               {isCheckedIn ? (
                 <CheckCircle2 className="w-5 h-5 text-[#156E3F] shrink-0 mt-0.5" strokeWidth={1.8} aria-hidden="true" />
+              ) : isPendingPayment ? (
+                <AlertCircle className="w-5 h-5 text-[#8A5A00] shrink-0 mt-0.5" strokeWidth={1.8} aria-hidden="true" />
               ) : isTicketExpired ? (
                 <AlertCircle className="w-5 h-5 text-[#8A5A00] shrink-0 mt-0.5" strokeWidth={1.8} aria-hidden="true" />
               ) : isRefunded ? (
@@ -260,10 +267,12 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
                 <p className="text-xs font-mono uppercase tracking-wider text-[#141413] font-bold m-0">
                   {isCheckedIn
                     ? 'TIKET SUDAH CHECKED-IN'
+                    : isPendingPayment
+                    ? 'MENUNGGU PEMBAYARAN MIDTRANS'
                     : isTicketExpired
                     ? 'TIKET KEDALUWARSA / KONSER TELAH BERAKHIR'
                     : isRefunded
-                    ? 'TIKET DIBATALKAN / REFUND'
+                    ? 'TIKET DIBATALKAN / KEDALUWARSA / REFUND'
                     : isRefundRequested
                     ? 'TIKET DALAM PROSES REFUND'
                     : 'E-TICKET RESMI TERVERIFIKASI'}
@@ -271,6 +280,8 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
                 <p className="text-xs text-[#52514D] mt-1 mb-0">
                   {isCheckedIn
                     ? 'Tiket telah dipindai di pintu masuk gate.'
+                    : isPendingPayment
+                    ? 'Pesanan ini belum dilunasi. Selesaikan pembayaran di Midtrans agar E-Ticket aktif untuk gate.'
                     : isTicketExpired
                     ? 'Pertunjukan konser telah selesai diselenggarakan.'
                     : isRefunded
