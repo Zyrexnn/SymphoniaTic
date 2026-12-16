@@ -4,7 +4,6 @@ import {
   User,
   ArrowLeft,
   LogIn,
-  KeyRound,
   Eye,
   EyeOff,
   AlertCircle,
@@ -56,14 +55,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
     if (val === 'PETUGAS' || val === 'SUPER_ADMIN' || val === 'ADMIN') {
       setRoleScope(val);
     }
-  };
-
-  const applyDemoCredentials = (targetRole: RoleScope) => {
-    setRoleScope(targetRole);
-    const demoUser =
-      targetRole === 'SUPER_ADMIN' ? 'superadmin' : targetRole === 'PETUGAS' ? 'petugas' : 'admin';
-    onUsernameChange(demoUser);
-    onPasswordChange('123');
   };
 
   return (
@@ -316,53 +307,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                 </Button>
               </form>
 
-              <div className="pt-4 border-t border-border space-y-2.5">
-                <p className="text-xs font-medium text-muted-foreground m-0">
-                  Isi cepat akun demo lokal:
+              <div className="pt-4 border-t border-border">
+                <p className="text-xs text-muted-foreground m-0 leading-relaxed">
+                  Gunakan username dan kata sandi staf resmi Anda. Akses portal dicatat dalam log audit keamanan sistem.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <Button
-                    type="button"
-                    variant={roleScope === 'SUPER_ADMIN' ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => applyDemoCredentials('SUPER_ADMIN')}
-                    className="min-h-[44px] justify-between px-2.5"
-                  >
-                    <span className="flex items-center gap-1.5 text-xs">
-                      <Crown size={13} aria-hidden="true" />
-                      <span>Super</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground">superadmin</span>
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant={roleScope === 'ADMIN' ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => applyDemoCredentials('ADMIN')}
-                    className="min-h-[44px] justify-between px-2.5"
-                  >
-                    <span className="flex items-center gap-1.5 text-xs">
-                      <KeyRound size={13} aria-hidden="true" />
-                      <span>Admin</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground">admin</span>
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant={roleScope === 'PETUGAS' ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => applyDemoCredentials('PETUGAS')}
-                    className="min-h-[44px] justify-between px-2.5"
-                  >
-                    <span className="flex items-center gap-1.5 text-xs">
-                      <KeyRound size={13} aria-hidden="true" />
-                      <span>Petugas</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground">petugas</span>
-                  </Button>
-                </div>
               </div>
             </CardContent>
           </Card>
