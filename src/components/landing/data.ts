@@ -677,6 +677,18 @@ export const syncOrderPaymentAPI = async (orderCode: string) => {
   return res.json();
 };
 
+export const simulateSandboxPaymentAPI = async (
+  orderCode: string,
+  action: 'settlement' | 'expire' | 'cancel' = 'settlement'
+) => {
+  const res = await fetch(`${getApiBaseUrl()}/orders/${encodeURIComponent(orderCode)}/sandbox-simulate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  return res.json();
+};
+
 export const lookupTicketAPI = async (code: string) => {
   const res = await fetch(`${getApiBaseUrl()}/tickets/lookup?code=${encodeURIComponent(code)}`);
   return res.json();

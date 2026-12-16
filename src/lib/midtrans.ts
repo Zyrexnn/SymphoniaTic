@@ -22,6 +22,24 @@ declare global {
   }
 }
 
+export function isMidtransSandboxMode(): boolean {
+  try {
+    return String(import.meta.env.PUBLIC_MIDTRANS_IS_PRODUCTION || '').toLowerCase() !== 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function hideMidtransSnapPopup(): void {
+  if (typeof window !== 'undefined' && typeof window.snap?.hide === 'function') {
+    try {
+      window.snap.hide();
+    } catch {
+      // Abaikan jika popup Snap belum terbuka
+    }
+  }
+}
+
 export function openMidtransSnapPopup(
   snapToken: string,
   redirectUrl?: string,
