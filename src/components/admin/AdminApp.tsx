@@ -45,6 +45,7 @@ import {
   fetchAdminRefundsAPI,
   updateRefundStatusAPI,
   checkInTicketAPI,
+  undoCheckInAPI,
   fetchAdminPromosAPI,
   createAdminPromoAPI,
   updateAdminPromoAPI,
@@ -773,6 +774,33 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
     });
   };
 
+  const handleUndoCheckIn = (order: OrderRecord) => {
+    setConfirmModal({
+      title: 'Batalkan Status Check-In',
+      message: `Kembalikan status tiket "${order.orderCode}" atas nama ${order.userName} menjadi ISSUED (belum masuk gate)?`,
+      confirmLabel: 'Undo Check-In',
+      variant: 'danger',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        setCheckingInCode(order.orderCode);
+        try {
+          const res = await undoCheckInAPI(order.orderCode);
+          if (res.success) {
+            showToast(res.message || `Check-in tiket ${order.orderCode} berhasil dibatalkan`, 'success');
+            await refreshData();
+          } else {
+            showToast(res.message || 'Gagal membatalkan status check-in', 'error');
+          }
+        } catch (err) {
+          console.error('Error undo check-in:', err);
+          showToast('Terjadi kesalahan koneksi server', 'error');
+        } finally {
+          setCheckingInCode(null);
+        }
+      },
+    });
+  };
+
   const handleExportCSV = () => {
     if (ordersList.length === 0) {
       showToast('Tidak ada data pesanan untuk diekspor!', 'error');
@@ -1470,6 +1498,7 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
               onStatusFilterChange={setOrderStatusFilter}
               onUpdateStatus={handleUpdateStatus}
               onManualCheckIn={handleManualCheckIn}
+              onUndoCheckIn={handleUndoCheckIn}
               onSyncPayment={handleSyncOrderPayment}
               onExportCSV={handleExportCSV}
             />

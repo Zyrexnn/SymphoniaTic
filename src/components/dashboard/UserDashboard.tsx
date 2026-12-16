@@ -2,13 +2,14 @@ import React, { useEffect, useState, useCallback, useMemo, useId } from 'react';
 import {
   LayoutDashboard, Ticket as TicketIcon, RefreshCw, LogOut, ArrowLeft,
   ShoppingBag, CalendarClock, CheckCircle2, AlertCircle, Loader2, Download, Copy, Check, QrCode,
-  ExternalLink, Eye, EyeOff, ShieldCheck, Lock, UserCheck, ChevronRight, Tag
+  ExternalLink, Eye, EyeOff, ShieldCheck, Lock, UserCheck, ChevronRight, Tag, Search, XCircle, Mail
 } from 'lucide-react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
   getUserDashboardSummaryAPI, getUserOrdersAPI, getUserRefundsAPI,
-  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, syncOrderPaymentAPI, simulateSandboxPaymentAPI, formatIDR,
+  updateUserProfileAPI, changeUserPasswordAPI, submitUserRefundAPI, fetchActivePromosAPI, syncOrderPaymentAPI, simulateSandboxPaymentAPI,
+  cancelOrderAPI, resendETicketAPI, withdrawRefundAPI, formatIDR,
   isEWalletPaymentMethod, formatPaymentMethodLabel, defaultBankNameFromPaymentMethod, maskPaymentAccount,
 } from '@/components/landing/data';
 import type { UserDashboardSummary, OrderRecord, RefundRecord, PromotionItem } from '@/components/landing/data';
@@ -18,6 +19,7 @@ import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/t
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
 import { TextInputField, fieldInputLight, FormField } from '@/components/ui/form-controls';
 import { TicketPassSwitcher } from '@/components/ui/TicketPassSwitcher';
+import { InfoAlert } from '@/components/ui/InfoAlert';
 
 type Tab = 'summary' | 'orders' | 'refunds' | 'profile';
 
@@ -41,6 +43,7 @@ const REFUND_STATUS_CONFIG: Record<string, { label: string; style: string; step:
   APPROVED: { label: 'Disetujui Admin', style: 'border-[#141413] text-[#141413] bg-[#D4FF2A]', step: 2 },
   COMPLETED: { label: 'Dana Dicairkan', style: 'border-[#156E3F]/35 text-[#156E3F] bg-[#156E3F]/10', step: 3 },
   REJECTED: { label: 'Ditolak', style: 'border-[#C81E1E]/35 text-[#C81E1E] bg-[#C81E1E]/10', step: 0 },
+  WITHDRAWN: { label: 'Dibatalkan Pemohon', style: 'border-[#DFDDD6] text-[#52514D] bg-[#EAE8E1]', step: 0 },
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -530,10 +533,20 @@ function TicketCard({
 }) {
   const [downloading, setDownloading] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [withdrawingRefund, setWithdrawingRefund] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const isPendingPayment = isPendingPaymentStatus(order.status);
-  const isInactivePayment = isExpiredOrCancelledStatus(order.status);
+  const normStatus = String(order.status || '').toUpperCase();
+  const isPendingPayment = isPendingPaymentStatus(normStatus);
+  const isInactivePayment = isExpiredOrCancelledStatus(normStatus);
+  const isRefunded = normStatus === 'REFUNDED';
+  const isRefundRequested = normStatus === 'REFUND_REQUESTED';
+  const isEventCancelled = order.eventStatus === 'CANCELLED';
+  const canShowPassAndQR =
+    !isPendingPayment && !isInactivePayment && !isRefunded && !isRefundRequested && !isEventCancelled;
 
   const handleSyncPayment = async () => {
     if (syncing) return;
@@ -545,6 +558,59 @@ function TicketCard({
       }
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    if (cancelling) return;
+    setCancelling(true);
+    hideMidtransSnapPopup();
+    try {
+      const res = await cancelOrderAPI(order.orderCode, order.userEmail);
+      setConfirmCancel(false);
+      if (onPaymentUpdated) {
+        onPaymentUpdated(res?.message || 'Pesanan berhasil dibatalkan.');
+      }
+    } catch {
+      if (onPaymentUpdated) {
+        onPaymentUpdated('Gagal terhubung ke server untuk membatalkan pesanan.');
+      }
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleResendETicket = async () => {
+    if (resending) return;
+    setResending(true);
+    try {
+      const res = await resendETicketAPI(order.orderCode);
+      if (onPaymentUpdated) {
+        onPaymentUpdated(res?.message || 'E-Ticket berhasil dikirim ulang ke email Anda.');
+      }
+    } catch {
+      if (onPaymentUpdated) {
+        onPaymentUpdated('Gagal mengirim ulang E-Ticket ke email.');
+      }
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleWithdrawRefund = async () => {
+    if (withdrawingRefund) return;
+    setWithdrawingRefund(true);
+    try {
+      const res = await withdrawRefundAPI(order.orderCode);
+      if (onPaymentUpdated) {
+        onPaymentUpdated(res?.message || 'Pengajuan refund dibatalkan. Tiket Anda kembali aktif.');
+      }
+    } catch {
+      if (onPaymentUpdated) {
+        onPaymentUpdated('Gagal terhubung ke server untuk membatalkan pengajuan refund.');
+      }
+    } finally {
+      setWithdrawingRefund(false);
     }
   };
 
@@ -684,13 +750,36 @@ function TicketCard({
         {isPendingPayment ? (
           <div className="p-3.5 bg-[#8A5A00]/10 border border-[#8A5A00] text-xs text-[#141413] flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 text-[#8A5A00] shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="m-0">
+                Pembayaran melalui Midtrans belum selesai. Selesaikan pembayaran sebelum batas waktu habis agar kursi tidak dilepaskan otomatis.
+              </p>
+              {order.paymentExpiredAt && (
+                <p className="m-0 font-mono text-[11px] font-bold text-[#8A5A00]">
+                  Batas bayar: {new Date(order.paymentExpiredAt).toLocaleString('id-ID')}
+                </p>
+              )}
+            </div>
+          </div>
+        ) : isInactivePayment || isRefunded ? (
+          <div className="p-3.5 bg-[#EAE8E1] border border-[#DFDDD6] text-xs text-[#52514D]">
+            {isRefunded
+              ? 'Dana pesanan ini telah di-refund. QR Code dan akses gate telah dinonaktifkan.'
+              : `Pesanan ini sudah tidak aktif (${order.status}). Kursi dan kuota telah dilepaskan kembali.`}
+          </div>
+        ) : isRefundRequested ? (
+          <div className="p-3.5 bg-[#8A5A00]/10 border border-[#8A5A00] text-xs text-[#141413] flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#8A5A00] shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Pembayaran melalui Midtrans belum selesai. Selesaikan pembayaran sebelum batas waktu habis agar kursi tidak dilepaskan otomatis.
+              Pengajuan refund sedang ditinjau tim kami. QR Code dan unduhan pass dinonaktifkan sementara hingga proses selesai.
             </span>
           </div>
-        ) : isInactivePayment ? (
-          <div className="p-3.5 bg-[#EAE8E1] border border-[#DFDDD6] text-xs text-[#52514D]">
-            Pesanan ini sudah tidak aktif ({order.status}). Kursi dan kuota telah dilepaskan kembali.
+        ) : isEventCancelled ? (
+          <div className="p-3.5 bg-[#C81E1E]/10 border border-[#C81E1E] text-xs text-[#141413] flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#C81E1E] shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Konser ini dibatalkan oleh penyelenggara. QR Code gate tidak berlaku; Anda berhak mengajukan refund penuh.
+            </span>
           </div>
         ) : (
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
@@ -751,6 +840,40 @@ function TicketCard({
               )}
               <span>{syncing ? 'Memeriksa...' : 'Periksa Status'}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setConfirmCancel((prev) => !prev)}
+              disabled={syncing || cancelling}
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E]/10 rounded-none transition-colors disabled:opacity-40"
+            >
+              <XCircle className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              <span>Batalkan</span>
+            </button>
+            {confirmCancel && (
+              <div className="w-full p-3.5 bg-white border border-[#C81E1E] space-y-2.5">
+                <p className="text-xs text-[#141413] m-0">
+                  Batalkan pesanan <strong className="font-mono">{order.orderCode}</strong>? Kursi dan kode promo akan langsung dilepaskan.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelOrder}
+                    disabled={cancelling}
+                    className="min-h-[38px] px-4 py-1.5 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                  >
+                    {cancelling ? 'Membatalkan...' : 'Ya, Batalkan Pesanan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancel(false)}
+                    disabled={cancelling}
+                    className="min-h-[38px] px-4 py-1.5 bg-[#F4F3EF] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                  >
+                    Kembali
+                  </button>
+                </div>
+              </div>
+            )}
             {isMidtransSandboxMode() && (
               <>
                 <button
@@ -773,7 +896,26 @@ function TicketCard({
               </>
             )}
           </>
-        ) : !isInactivePayment ? (
+        ) : isRefundRequested ? (
+          <button
+            type="button"
+            onClick={handleWithdrawRefund}
+            disabled={withdrawingRefund}
+            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E]/10 rounded-none transition-colors disabled:opacity-40"
+          >
+            <XCircle className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+            <span>{withdrawingRefund ? 'Memproses...' : 'Batalkan Pengajuan Refund'}</span>
+          </button>
+        ) : isEventCancelled && onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(normStatus) ? (
+          <button
+            type="button"
+            onClick={() => onRequestRefund(order)}
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider rounded-none transition-colors text-white bg-[#C81E1E] border border-[#C81E1E] hover:bg-[#A01616]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+            <span>Konser Dibatalkan: Klaim Refund Penuh</span>
+          </button>
+        ) : canShowPassAndQR ? (
           <>
             <button
               type="button"
@@ -793,18 +935,25 @@ function TicketCard({
               <Download className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
               <span>{downloading === 'PDF' ? '...' : 'PDF Document'}</span>
             </button>
-            {onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(order.status.toUpperCase()) && (
+            {['ISSUED', 'VERIFIED', 'REMINDED'].includes(normStatus) && (
+              <button
+                type="button"
+                onClick={handleResendETicket}
+                disabled={resending}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold uppercase tracking-wider text-[#141413] bg-white border border-[#141413] hover:bg-[#EAE8E1] rounded-none transition-colors disabled:opacity-40"
+              >
+                <Mail className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+                <span>{resending ? 'Mengirim...' : 'Kirim Ulang Email'}</span>
+              </button>
+            )}
+            {onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(normStatus) && (
               <button
                 type="button"
                 onClick={() => onRequestRefund(order)}
-                className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider rounded-none transition-colors ${
-                  order.eventStatus === 'CANCELLED'
-                    ? 'text-white bg-[#C81E1E] border border-[#C81E1E] hover:bg-[#A01616]'
-                    : 'text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E] hover:text-white'
-                }`}
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider rounded-none transition-colors text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E] hover:text-white"
               >
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
-                <span>{order.eventStatus === 'CANCELLED' ? 'Konser Dibatalkan — Klaim Refund Penuh' : 'Ajukan Refund'}</span>
+                <span>Ajukan Refund</span>
               </button>
             )}
           </>
@@ -1070,6 +1219,7 @@ function OrdersPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedTicket, setSelectedTicket] = useState<OrderRecord | null>(null);
   const [refundOrder, setRefundOrder] = useState<OrderRecord | null>(null);
   const [refundSuccessMsg, setRefundSuccessMsg] = useState<string | null>(null);
@@ -1090,8 +1240,38 @@ function OrdersPanel() {
 
   useEffect(() => { load(); }, [load]);
 
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return orders;
+    return orders.filter((o) =>
+      o.orderCode.toLowerCase().includes(q) ||
+      o.eventTitle.toLowerCase().includes(q) ||
+      o.venue.toLowerCase().includes(q) ||
+      o.categoryName.toLowerCase().includes(q)
+    );
+  }, [orders, searchQuery]);
+
   return (
     <div className="flex flex-col gap-6">
+      <InfoAlert
+        variant="info"
+        description="Pesanan berstatus Menunggu Pembayaran dapat dilanjutkan atau dibatalkan langsung dari kartu tiket. Untuk tiket aktif, Anda dapat mengunduh PDF/PNG atau mengirim ulang salinan E-Ticket ke email."
+      />
+
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-[#6E6D68] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari kode order (SYM-...), judul konser, atau venue..."
+            aria-label="Cari pesanan tiket"
+            className={`${fieldInputLight} pl-10`}
+          />
+        </div>
+      </div>
+
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 border-b border-[#DFDDD6]">
         <button
           type="button"
@@ -1154,17 +1334,21 @@ function OrdersPanel() {
             Muat Ulang
           </button>
         </div>
-      ) : orders.length === 0 ? (
+      ) : filteredOrders.length === 0 ? (
         <div className="border border-[#DFDDD6] bg-white rounded-none py-16 px-6 text-center flex flex-col items-center">
           <TicketIcon className="w-8 h-8 text-[#6E6D68] mb-3" strokeWidth={1.4} aria-hidden="true" />
           <p className="font-display text-xl text-[#141413] font-extrabold mb-1">Tidak Ada Pesanan Tiket</p>
           <p className="text-sm text-[#52514D] max-w-sm">
-            {filter ? `Tidak ditemukan tiket dengan status "${filter}".` : 'Anda belum membeli tiket konser. Tiket yang sudah dipesan akan tampil di sini.'}
+            {searchQuery
+              ? `Tidak ada pesanan yang cocok dengan pencarian "${searchQuery}".`
+              : filter
+              ? `Tidak ditemukan tiket dengan status "${filter}".`
+              : 'Anda belum membeli tiket konser. Tiket yang sudah dipesan akan tampil di sini.'}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {orders.map((o) => (
+          {filteredOrders.map((o) => (
             <TicketCard
               key={o.id}
               order={o}
@@ -1199,6 +1383,8 @@ function RefundsPanel() {
   const [refunds, setRefunds] = useState<RefundRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [withdrawingCode, setWithdrawingCode] = useState<string | null>(null);
+  const [refundNotice, setRefundNotice] = useState<{ variant: 'success' | 'danger'; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1215,6 +1401,28 @@ function RefundsPanel() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const handleWithdrawRefund = async (r: RefundRecord) => {
+    if (withdrawingCode) return;
+    setWithdrawingCode(r.orderCode);
+    setRefundNotice(null);
+    try {
+      const res = await withdrawRefundAPI(r.orderCode, r.userEmail);
+      if (res.success) {
+        setRefundNotice({
+          variant: 'success',
+          text: res.message || `Pengajuan refund untuk ${r.orderCode} dibatalkan. Tiket kembali aktif.`,
+        });
+        await load();
+      } else {
+        setRefundNotice({ variant: 'danger', text: res.message || 'Gagal membatalkan pengajuan refund.' });
+      }
+    } catch {
+      setRefundNotice({ variant: 'danger', text: 'Gagal terhubung ke server untuk membatalkan pengajuan refund.' });
+    } finally {
+      setWithdrawingCode(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -1260,6 +1468,9 @@ function RefundsPanel() {
 
   return (
     <div className="flex flex-col gap-4">
+      {refundNotice && (
+        <InfoAlert variant={refundNotice.variant} description={refundNotice.text} />
+      )}
       {refunds.map((r) => {
         const conf = REFUND_STATUS_CONFIG[r.status] || { label: r.status, style: 'border-[#DFDDD6] text-[#52514D]', step: 1 };
         return (
@@ -1323,6 +1534,21 @@ function RefundsPanel() {
                   <p className="text-[#156E3F] bg-[#156E3F]/10 border border-[#156E3F]/30 p-3 rounded-none m-0">{r.adminNote}</p>
                 </div>
               )}
+              {r.status.toUpperCase() === 'PENDING' && (
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[#52514D]">
+                    Berubah pikiran? Pengajuan yang masih menunggu tinjauan admin dapat dibatalkan agar tiket kembali aktif.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleWithdrawRefund(r)}
+                    disabled={withdrawingCode === r.orderCode}
+                    className="min-h-[40px] px-4 py-2 bg-white text-[#C81E1E] border border-[#C81E1E] hover:bg-[#C81E1E]/10 text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                  >
+                    {withdrawingCode === r.orderCode ? 'Memproses...' : 'Batalkan Pengajuan Refund'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         );
@@ -1373,6 +1599,10 @@ function ProfilePanel() {
   const { user, updateUser } = useAuth();
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
+  const [defaultRefundBank, setDefaultRefundBank] = useState(user?.defaultRefundBank || '');
+  const [defaultRefundAccount, setDefaultRefundAccount] = useState(user?.defaultRefundAccount || '');
+  const [defaultRefundHolder, setDefaultRefundHolder] = useState(user?.defaultRefundHolder || '');
+  const [promoSubscribed, setPromoSubscribed] = useState(!(user?.emailPromoOptOut ?? false));
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
@@ -1385,14 +1615,26 @@ function ProfilePanel() {
     e.preventDefault();
     setProfileLoading(true);
     setProfileMsg(null);
-    const res = await updateUserProfileAPI(name.trim(), phone.trim());
-    if (res.success && res.data) {
-      updateUser(res.data);
-      setProfileMsg({ text: 'Data profil berhasil diperbarui.', type: 'success' });
-    } else {
-      setProfileMsg({ text: res.message || 'Gagal memperbarui profil.', type: 'error' });
+    try {
+      const res = await updateUserProfileAPI({
+        name: name.trim(),
+        phone: phone.trim(),
+        defaultRefundBank: defaultRefundBank.trim(),
+        defaultRefundAccount: defaultRefundAccount.trim(),
+        defaultRefundHolder: defaultRefundHolder.trim(),
+        emailPromoOptOut: !promoSubscribed,
+      });
+      if (res.success && res.data) {
+        updateUser(res.data);
+        setProfileMsg({ text: 'Data profil dan preferensi berhasil diperbarui.', type: 'success' });
+      } else {
+        setProfileMsg({ text: res.message || 'Gagal memperbarui profil.', type: 'error' });
+      }
+    } catch {
+      setProfileMsg({ text: 'Gagal terhubung ke server untuk memperbarui profil.', type: 'error' });
+    } finally {
+      setProfileLoading(false);
     }
-    setProfileLoading(false);
   };
 
   const changePwd = async (e: React.FormEvent) => {
@@ -1407,16 +1649,21 @@ function ProfilePanel() {
       return;
     }
     setPwdLoading(true);
-    const res = await changeUserPasswordAPI(oldPwd, newPwd);
-    if (res.success) {
-      setPwdMsg({ text: 'Kata sandi berhasil diperbarui.', type: 'success' });
-      setOldPwd('');
-      setNewPwd('');
-      setConfirmPwd('');
-    } else {
-      setPwdMsg({ text: res.message || 'Gagal mengubah kata sandi.', type: 'error' });
+    try {
+      const res = await changeUserPasswordAPI(oldPwd, newPwd);
+      if (res.success) {
+        setPwdMsg({ text: 'Kata sandi berhasil diperbarui.', type: 'success' });
+        setOldPwd('');
+        setNewPwd('');
+        setConfirmPwd('');
+      } else {
+        setPwdMsg({ text: res.message || 'Gagal mengubah kata sandi.', type: 'error' });
+      }
+    } catch {
+      setPwdMsg({ text: 'Gagal terhubung ke server untuk memperbarui kata sandi.', type: 'error' });
+    } finally {
+      setPwdLoading(false);
     }
-    setPwdLoading(false);
   };
 
   const userInitials = useMemo(() => {
@@ -1485,6 +1732,45 @@ function ProfilePanel() {
             disabled
             hint="Alamat email digunakan untuk pengiriman berkas PDF E-Ticket."
           />
+
+          <div className="pt-3 border-t border-[#DFDDD6] space-y-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#141413] m-0">
+              Rekening / E-Wallet Refund Default (Opsional)
+            </p>
+            <TextInputField
+              theme="light"
+              label="Nama Bank / E-Wallet"
+              value={defaultRefundBank}
+              onValueChange={setDefaultRefundBank}
+              placeholder="Contoh: Bank BCA, GoPay, OVO"
+            />
+            <TextInputField
+              theme="light"
+              label="Nomor Rekening / Nomor E-Wallet"
+              value={defaultRefundAccount}
+              onValueChange={setDefaultRefundAccount}
+              placeholder="Contoh: 1234567890"
+            />
+            <TextInputField
+              theme="light"
+              label="Nama Pemilik Rekening"
+              value={defaultRefundHolder}
+              onValueChange={setDefaultRefundHolder}
+              placeholder="Sesuai buku tabungan / e-wallet"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3.5 bg-[#F4F3EF] border border-[#DFDDD6] cursor-pointer text-xs text-[#141413]">
+            <input
+              type="checkbox"
+              checked={promoSubscribed}
+              onChange={(e) => setPromoSubscribed(e.target.checked)}
+              className="mt-0.5 accent-[#141413]"
+            />
+            <span>
+              Terima info promo eksklusif dan jadwal konser terbaru melalui email (notifikasi e-ticket &amp; refund tetap dikirimkan).
+            </span>
+          </label>
 
           {profileMsg && (
             <div

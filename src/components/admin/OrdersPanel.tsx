@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Download, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
+import { Search, Download, CheckCircle2, Lock, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AdminRole, OrderRecord } from '../landing/data';
 import { formatIDR, formatPaymentMethodLabel, maskPaymentAccount } from '../landing/data';
 import { getAllowedAdminOrderStatusOptions, isPendingPaymentStatus } from '@/lib/paymentUtils';
@@ -36,6 +36,7 @@ interface OrdersPanelProps {
   onStatusFilterChange: (value: string) => void;
   onUpdateStatus: (orderId: string, status: string) => void;
   onManualCheckIn?: (order: OrderRecord) => void;
+  onUndoCheckIn?: (order: OrderRecord) => void;
   onSyncPayment?: (order: OrderRecord) => void;
   onExportCSV: () => void;
 }
@@ -70,6 +71,7 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
   onStatusFilterChange,
   onUpdateStatus,
   onManualCheckIn,
+  onUndoCheckIn,
   onSyncPayment,
   onExportCSV,
 }) => {
@@ -157,6 +159,9 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                 {orders.length > 0 ? (
                   orders.map((ord) => {
                     const canCheckIn = !!onManualCheckIn && isCheckInEligible(ord.status);
+                    const canUndoCheckIn =
+                      !!onUndoCheckIn &&
+                      (ord.status.toUpperCase() === 'CHECKED_IN' || Boolean(ord.checkedInSeats?.trim()));
                     const isChecking = checkingInCode === ord.orderCode;
 
                     return (
@@ -238,6 +243,21 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                               </Button>
                             )}
 
+                            {canUndoCheckIn && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => onUndoCheckIn(ord)}
+                                disabled={isChecking}
+                                aria-label={`Batalkan check-in tiket ${ord.orderCode}`}
+                                className="border-[#8A5A00]/40 bg-[#8A5A00]/10 text-[#8A5A00] hover:bg-[#8A5A00]/20"
+                              >
+                                <RotateCcw size={14} aria-hidden="true" />
+                                <span>Undo Check-In</span>
+                              </Button>
+                            )}
+
                             {isPetugas ? (
                               !canCheckIn && (
                                 <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -296,6 +316,9 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
             {orders.length > 0 ? (
               orders.map((ord) => {
                 const canCheckIn = !!onManualCheckIn && isCheckInEligible(ord.status);
+                const canUndoCheckIn =
+                  !!onUndoCheckIn &&
+                  (ord.status.toUpperCase() === 'CHECKED_IN' || Boolean(ord.checkedInSeats?.trim()));
                 const isChecking = checkingInCode === ord.orderCode;
 
                 return (
@@ -364,6 +387,20 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                         >
                           <CheckCircle2 size={15} aria-hidden="true" />
                           <span>{isChecking ? 'Memproses...' : 'Check-in Manual'}</span>
+                        </Button>
+                      )}
+
+                      {canUndoCheckIn && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => onUndoCheckIn(ord)}
+                          disabled={isChecking}
+                          aria-label={`Batalkan check-in tiket ${ord.orderCode}`}
+                          className="flex-1 border-[#8A5A00]/40 bg-[#8A5A00]/10 text-[#8A5A00] hover:bg-[#8A5A00]/20"
+                        >
+                          <RotateCcw size={15} aria-hidden="true" />
+                          <span>Undo Check-In</span>
                         </Button>
                       )}
 

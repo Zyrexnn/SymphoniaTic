@@ -185,6 +185,18 @@ export const ForgotPasswordForm: React.FC = () => {
           >
             {cdLeft > 0 ? `Kirim ulang (${cdLeft}s)` : 'Kirim Ulang OTP'}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setStep(1);
+              setOtpCode('');
+              setError('');
+              setInfo('');
+            }}
+            className={btnGhost + ' w-full justify-center'}
+          >
+            Ganti Alamat Email
+          </button>
         </form>
       )}
 
