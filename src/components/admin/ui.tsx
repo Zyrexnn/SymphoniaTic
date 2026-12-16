@@ -79,7 +79,14 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
       </Badge>
     );
   }
-  if (s === 'REFUNDED' || s === 'CANCELLED' || s === 'REJECTED') {
+  if (s === 'PENDING_PAYMENT') {
+    return (
+      <Badge variant="warning" className="font-mono text-[11px] py-0.5">
+        <span>PENDING_PAYMENT</span>
+      </Badge>
+    );
+  }
+  if (s === 'REFUNDED' || s === 'CANCELLED' || s === 'REJECTED' || s === 'EXPIRED' || s === 'FAILED') {
     return (
       <Badge variant="destructive" className="font-mono text-[11px] py-0.5">
         <XCircle size={12} aria-hidden="true" />

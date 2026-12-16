@@ -41,6 +41,7 @@ import {
   deleteTicketCategoryAPI,
   fetchAdminOrdersAPI,
   updateOrderStatusAPI,
+  syncOrderPaymentAPI,
   fetchAdminRefundsAPI,
   updateRefundStatusAPI,
   checkInTicketAPI,
@@ -251,6 +252,7 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('');
+  const [syncingOrderCode, setSyncingOrderCode] = useState<string | null>(null);
 
   const [refundSearch, setRefundSearch] = useState('');
   const [refundStatusFilter, setRefundStatusFilter] = useState('');
@@ -710,6 +712,25 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
     });
   };
 
+  const handleSyncOrderPayment = async (order: OrderRecord) => {
+    if (syncingOrderCode) return;
+    setSyncingOrderCode(order.orderCode);
+    try {
+      const res = await syncOrderPaymentAPI(order.orderCode);
+      if (res.success) {
+        showToast(res.message || `Status pesanan ${order.orderCode} berhasil disinkronkan`, 'success');
+        await refreshData();
+      } else {
+        showToast(res.message || 'Gagal menyinkronkan status Midtrans', 'error');
+      }
+    } catch (err) {
+      console.error('Error syncing Midtrans payment:', err);
+      showToast('Terjadi kesalahan koneksi saat sinkronisasi Midtrans', 'error');
+    } finally {
+      setSyncingOrderCode(null);
+    }
+  };
+
   const handleUpdateStatus = async (orderId: string, status: string) => {
     try {
       const res = await updateOrderStatusAPI(orderId, status);
@@ -950,9 +971,11 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
     lines.push(['Total Tiket Terjual', metrics?.ticketsSold || 0].join(','));
     lines.push(['Total Pesanan', metrics?.totalOrders || 0].join(','));
     lines.push('');
-    lines.push('RINCIAN TRANSAKSI TERCATAT');
+    lines.push('RINCIAN TRANSAKSI LUNAS (BERPENDAPATAN)');
     lines.push(['Kode Pesanan', 'Event', 'Pemesan', 'Kategori', 'Jumlah', 'Total (IDR)', 'Status', 'Waktu'].join(','));
-    for (const o of ordersList) {
+    const revenueStatuses = new Set(['ISSUED', 'VERIFIED', 'REMINDED', 'CHECKED_IN']);
+    const settledOrders = ordersList.filter((o) => revenueStatuses.has(String(o.status || '').toUpperCase()));
+    for (const o of settledOrders) {
       lines.push(
         [
           `"${o.orderCode}"`,
@@ -965,6 +988,11 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
           `"${new Date(o.createdAt).toLocaleString('id-ID')}"`,
         ].join(',')
       );
+    }
+    const excludedCount = ordersList.length - settledOrders.length;
+    if (excludedCount > 0) {
+      lines.push('');
+      lines.push(`Catatan,"${excludedCount} pesanan non-pendapatan (PENDING_PAYMENT/EXPIRED/CANCELLED/FAILED/REFUNDED) tidak dimasukkan ke rincian pendapatan."`);
     }
 
     const csv = 'data:text/csv;charset=utf-8,' + encodeURIComponent(lines.join('\n'));
@@ -1435,12 +1463,14 @@ const AdminAppInner: React.FC<AdminAppProps> = ({ onClose, onEventsUpdated }) =>
               role={currentRole}
               isLoading={isLoading}
               checkingInCode={checkingInCode}
+              syncingOrderCode={syncingOrderCode}
               search={orderSearch}
               statusFilter={orderStatusFilter}
               onSearchChange={setOrderSearch}
               onStatusFilterChange={setOrderStatusFilter}
               onUpdateStatus={handleUpdateStatus}
               onManualCheckIn={handleManualCheckIn}
+              onSyncPayment={handleSyncOrderPayment}
               onExportCSV={handleExportCSV}
             />
           )}

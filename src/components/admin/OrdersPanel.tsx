@@ -1,7 +1,8 @@
 import React from 'react';
-import { Search, Download, CheckCircle2, Lock } from 'lucide-react';
+import { Search, Download, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
 import type { AdminRole, OrderRecord } from '../landing/data';
 import { formatIDR, formatPaymentMethodLabel, maskPaymentAccount } from '../landing/data';
+import { getAllowedAdminOrderStatusOptions, isPendingPaymentStatus } from '@/lib/paymentUtils';
 import { StatusBadge } from './ui';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -28,12 +29,14 @@ interface OrdersPanelProps {
   role?: AdminRole;
   isLoading?: boolean;
   checkingInCode?: string | null;
+  syncingOrderCode?: string | null;
   search: string;
   statusFilter: string;
   onSearchChange: (value: string) => void;
   onStatusFilterChange: (value: string) => void;
   onUpdateStatus: (orderId: string, status: string) => void;
   onManualCheckIn?: (order: OrderRecord) => void;
+  onSyncPayment?: (order: OrderRecord) => void;
   onExportCSV: () => void;
 }
 
@@ -43,13 +46,16 @@ const isCheckInEligible = (status: string): boolean => {
 };
 
 const ORDER_STATUS_OPTIONS = [
+  'PENDING_PAYMENT',
   'ISSUED',
   'VERIFIED',
   'REMINDED',
   'CHECKED_IN',
   'REFUND_REQUESTED',
   'REFUNDED',
+  'EXPIRED',
   'CANCELLED',
+  'FAILED',
 ] as const;
 
 export const OrdersPanel: React.FC<OrdersPanelProps> = ({
@@ -57,12 +63,14 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
   role = 'ADMIN',
   isLoading,
   checkingInCode,
+  syncingOrderCode,
   search,
   statusFilter,
   onSearchChange,
   onStatusFilterChange,
   onUpdateStatus,
   onManualCheckIn,
+  onSyncPayment,
   onExportCSV,
 }) => {
   const isPetugas = role === 'PETUGAS';
@@ -182,12 +190,39 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                             {formatPaymentMethodLabel(ord.paymentMethod)}
                             {ord.paymentAccount ? ` · ${maskPaymentAccount(ord.paymentAccount)}` : ''}
                           </span>
+                          {(ord.midtransTransactionId || ord.paymentStatus || (isPendingPaymentStatus(ord.status) && ord.paymentExpiredAt)) && (
+                            <span className="block text-[10px] font-mono font-normal text-muted-foreground mt-0.5">
+                              {ord.paymentStatus ? `Midtrans: ${ord.paymentStatus}` : ''}
+                              {ord.midtransTransactionId ? ` · ${ord.midtransTransactionId.slice(0, 12)}` : ''}
+                              {isPendingPaymentStatus(ord.status) && ord.paymentExpiredAt
+                                ? ` · Exp ${new Date(ord.paymentExpiredAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
+                                : ''}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={ord.status} />
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center justify-end gap-2">
+                            {!isPetugas && isPendingPaymentStatus(ord.status) && onSyncPayment && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => onSyncPayment(ord)}
+                                disabled={syncingOrderCode === ord.orderCode}
+                                aria-label={`Sync status Midtrans pesanan ${ord.orderCode}`}
+                              >
+                                <RefreshCw
+                                  size={14}
+                                  className={syncingOrderCode === ord.orderCode ? 'animate-spin' : ''}
+                                  aria-hidden="true"
+                                />
+                                <span>{syncingOrderCode === ord.orderCode ? 'Menyinkron...' : 'Sync Midtrans'}</span>
+                              </Button>
+                            )}
+
                             {canCheckIn && (
                               <Button
                                 type="button"
@@ -214,26 +249,31 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                                   </span>
                                 </span>
                               )
-                            ) : (
-                              <Select
-                                value={ord.status}
-                                onValueChange={(val) => onUpdateStatus(ord.id, val)}
-                              >
-                                <SelectTrigger
-                                  aria-label={`Ubah status pesanan ${ord.orderCode}`}
-                                  className="min-h-[40px] w-[164px] text-xs"
+                            ) : (() => {
+                              const allowedOptions = getAllowedAdminOrderStatusOptions(ord.status);
+                              const isLockedStatus = allowedOptions.length <= 1;
+                              return (
+                                <Select
+                                  value={ord.status}
+                                  disabled={isLockedStatus}
+                                  onValueChange={(val) => onUpdateStatus(ord.id, val)}
                                 >
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {ORDER_STATUS_OPTIONS.map((status) => (
-                                    <SelectItem key={status} value={status} className="text-xs">
-                                      {status}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
+                                  <SelectTrigger
+                                    aria-label={`Ubah status pesanan ${ord.orderCode}`}
+                                    className="min-h-[40px] w-[164px] text-xs"
+                                  >
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {allowedOptions.map((status) => (
+                                      <SelectItem key={status} value={status} className="text-xs">
+                                        {status}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              );
+                            })()}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -295,6 +335,24 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                     </div>
 
                     <div className="pt-3 border-t border-border flex flex-wrap justify-between items-center gap-3">
+                      {!isPetugas && isPendingPaymentStatus(ord.status) && onSyncPayment && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => onSyncPayment(ord)}
+                          disabled={syncingOrderCode === ord.orderCode}
+                          aria-label={`Sync status Midtrans pesanan ${ord.orderCode}`}
+                          className="w-full"
+                        >
+                          <RefreshCw
+                            size={14}
+                            className={syncingOrderCode === ord.orderCode ? 'animate-spin' : ''}
+                            aria-hidden="true"
+                          />
+                          <span>{syncingOrderCode === ord.orderCode ? 'Menyinkron...' : 'Sync Status Midtrans'}</span>
+                        </Button>
+                      )}
+
                       {canCheckIn && (
                         <Button
                           type="button"
@@ -320,31 +378,36 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                             </span>
                           </span>
                         )
-                      ) : (
-                        <div className="flex items-center justify-between gap-2 flex-1">
-                          <span className="text-xs text-muted-foreground font-medium shrink-0">
-                            Status:
-                          </span>
-                          <Select
-                            value={ord.status}
-                            onValueChange={(val) => onUpdateStatus(ord.id, val)}
-                          >
-                            <SelectTrigger
-                              aria-label={`Ubah status pesanan ${ord.orderCode}`}
-                              className="flex-1 text-xs"
+                      ) : (() => {
+                        const allowedOptions = getAllowedAdminOrderStatusOptions(ord.status);
+                        const isLockedStatus = allowedOptions.length <= 1;
+                        return (
+                          <div className="flex items-center justify-between gap-2 flex-1">
+                            <span className="text-xs text-muted-foreground font-medium shrink-0">
+                              Status:
+                            </span>
+                            <Select
+                              value={ord.status}
+                              disabled={isLockedStatus}
+                              onValueChange={(val) => onUpdateStatus(ord.id, val)}
                             >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {ORDER_STATUS_OPTIONS.map((status) => (
-                                <SelectItem key={status} value={status} className="text-xs">
-                                  {status}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
+                              <SelectTrigger
+                                aria-label={`Ubah status pesanan ${ord.orderCode}`}
+                                className="flex-1 text-xs"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {allowedOptions.map((status) => (
+                                  <SelectItem key={status} value={status} className="text-xs">
+                                    {status}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </Card>
                 );
