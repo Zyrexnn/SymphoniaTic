@@ -332,6 +332,7 @@ test('admin portal renders 3-role login, super admin supervision panels, and zer
   await expect(page.getByRole('tab', { name: 'Super Admin' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('tab', { name: 'Admin', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Petugas' })).toBeVisible();
+  await expect(page.getByText('Isi cepat akun demo lokal')).toHaveCount(0);
 
   await page.getByRole('tab', { name: 'Super Admin' }).click();
   await page.getByLabel('Username Staf').fill('superadmin');
@@ -366,4 +367,72 @@ test('admin portal renders 3-role login, super admin supervision panels, and zer
     () => document.documentElement.scrollWidth <= window.innerWidth
   );
   expect(noOverflow).toBeTruthy();
+});
+
+test('ticket detail hides QR/download for PENDING_PAYMENT, shows informative alert, and allows cancellation', async ({
+  page,
+}) => {
+  const pendingOrderPayload = {
+    id: 'ord-smoke-pend',
+    orderCode: 'SYM-PEND99',
+    eventId: 'evt-smoke-1',
+    eventTitle: 'Simfoni Mahakarya Beethoven No. 9',
+    artist: 'Orkestra Filharmoni Jakarta & Solois Vokal',
+    venue: 'Aula Simfonia Jakarta, Kemayoran',
+    date: '15 Agustus 2027',
+    openGate: '18:00 WIB',
+    eventTime: '19:30 WIB',
+    categoryName: 'VIP Pit',
+    quantity: 1,
+    totalPrice: 1500000,
+    userName: 'Tamu Smoke',
+    userEmail: 'tamu@example.com',
+    qrCode: 'SYM-PEND99',
+    seatNumbers: 'A1',
+    status: 'PENDING_PAYMENT',
+    eventStatus: 'SCHEDULED',
+    paymentMethod: 'BCA_VA',
+    paymentExpiredAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+
+  await page.route('**/api/v1/tickets/lookup?code=SYM-PEND99', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, message: 'Tiket ditemukan', data: pendingOrderPayload }),
+    });
+  });
+
+  await page.route('**/api/v1/orders/SYM-PEND99/cancel', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        message: 'Pesanan berhasil dibatalkan. Kuota tiket, kursi, dan promo telah dilepaskan kembali.',
+        data: { ...pendingOrderPayload, status: 'CANCELLED', paymentStatus: 'cancel' },
+      }),
+    });
+  });
+
+  await page.goto('/ticket/SYM-PEND99');
+
+  await expect(page.getByText('Pesanan Menunggu Pembayaran')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('QR Terkunci (Belum Lunas)')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Cetak/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Simpan PNG/i })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Batalkan Pesanan' }).click();
+  await page.getByLabel('Konfirmasi Email Pemesan').fill('tamu@example.com');
+  await page.getByRole('button', { name: 'Ya, Batalkan Pesanan' }).click();
+
+  await expect(page.getByText('Tiket Tidak Berlaku (CANCELLED)')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText('QR Tidak Berlaku')).toBeVisible();
+});
+
+test('unknown routes render custom 404 page', async ({ page }) => {
+  const res = await page.goto('/halaman-tidak-ditemukan-xyz');
+  expect(res?.status()).toBe(404);
+  await expect(page.getByText('Halaman Tidak Ditemukan')).toBeVisible();
 });
