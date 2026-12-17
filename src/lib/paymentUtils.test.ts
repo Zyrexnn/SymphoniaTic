@@ -7,9 +7,9 @@ import {
   isExpiredOrCancelledStatus,
   getAllowedAdminOrderStatusOptions,
   formatPaymentMethodLabel,
+  describePaymentMethod,
   defaultBankNameFromPaymentMethod,
   maskPaymentAccount,
-  generateDummyVANumber,
   REFUND_STATUS_FILTERS,
 } from './paymentUtils.ts';
 
@@ -17,6 +17,7 @@ test('isEWalletPaymentMethod identifies GOPAY, OVO, and DANA case-insensitively'
   assert.equal(isEWalletPaymentMethod('GOPAY'), true);
   assert.equal(isEWalletPaymentMethod('ovo'), true);
   assert.equal(isEWalletPaymentMethod(' DANA '), true);
+  assert.equal(isEWalletPaymentMethod('SHOPEEPAY'), true);
   assert.equal(isEWalletPaymentMethod('BCA_VA'), false);
   assert.equal(isEWalletPaymentMethod('QRIS'), false);
   assert.equal(isEWalletPaymentMethod(''), false);
@@ -35,7 +36,10 @@ test('defaultBankNameFromPaymentMethod maps VA and E-Wallet codes to refund bank
   assert.equal(defaultBankNameFromPaymentMethod('MANDIRI_VA'), 'Bank Mandiri');
   assert.equal(defaultBankNameFromPaymentMethod('BNI_VA'), 'Bank BNI');
   assert.equal(defaultBankNameFromPaymentMethod('BRI_VA'), 'Bank BRI');
+  assert.equal(defaultBankNameFromPaymentMethod('PERMATA_VA'), 'Bank Permata');
+  assert.equal(defaultBankNameFromPaymentMethod('CIMB_VA'), 'Bank CIMB Niaga');
   assert.equal(defaultBankNameFromPaymentMethod('GOPAY'), 'GoPay');
+  assert.equal(defaultBankNameFromPaymentMethod('SHOPEEPAY'), 'ShopeePay');
   assert.equal(defaultBankNameFromPaymentMethod('QRIS'), '');
 });
 
@@ -46,16 +50,22 @@ test('maskPaymentAccount hides middle digits and handles short strings safely', 
   assert.equal(maskPaymentAccount(''), '');
 });
 
-test('generateDummyVANumber uses bank-specific prefix with 15-digit numeric output', () => {
-  const bcaVa = generateDummyVANumber('BCA_VA');
-  assert.ok(bcaVa.startsWith('88010'));
-  assert.match(bcaVa, /^\d{15}$/);
-
-  const mandiriVa = generateDummyVANumber('MANDIRI_VA');
-  assert.ok(mandiriVa.startsWith('89020'));
-  assert.match(mandiriVa, /^\d{15}$/);
-
+test('PAYMENT_METHODS keeps supported display catalog', () => {
   assert.equal(PAYMENT_METHODS.length, 8);
+});
+
+test('describePaymentMethod formats Snap-first, free, and settled methods', () => {
+  assert.equal(describePaymentMethod('MIDTRANS_SNAP', 'PENDING_PAYMENT'), 'Dipilih di jendela Midtrans');
+  assert.equal(describePaymentMethod('MIDTRANS_SNAP', 'ISSUED'), 'Midtrans');
+  assert.equal(describePaymentMethod('FREE', 'ISSUED'), 'Gratis (Promo)');
+  assert.equal(describePaymentMethod('BCA_VA', 'ISSUED'), 'BCA Virtual Account');
+  assert.equal(formatPaymentMethodLabel('SHOPEEPAY'), 'ShopeePay');
+  assert.equal(formatPaymentMethodLabel('CSTORE'), 'Alfamart / Indomaret');
+  assert.equal(formatPaymentMethodLabel('AKULAKU'), 'Akulaku PayLater');
+  assert.equal(formatPaymentMethodLabel('PERMATA_VA'), 'Permata Virtual Account');
+  assert.equal(formatPaymentMethodLabel('CIMB_VA'), 'CIMB Niaga Virtual Account');
+  assert.equal(formatPaymentMethodLabel('BANK_TRANSFER'), 'Virtual Account');
+  assert.equal(formatPaymentMethodLabel('FREE'), 'Gratis (Promo)');
 });
 
 test('Midtrans payment method labels and pending/expired status helpers work accurately', () => {

@@ -14,7 +14,6 @@ export interface PaymentMethodOption {
   label: string;
   shortLabel: string;
   description: string;
-  vaPrefix?: string;
   refundHint: string;
 }
 
@@ -25,7 +24,6 @@ export const PAYMENT_METHODS: PaymentMethodOption[] = [
     label: 'BCA Virtual Account',
     shortLabel: 'BCA VA',
     description: 'Verifikasi otomatis melalui m-BCA, myBCA, atau ATM BCA.',
-    vaPrefix: '88010',
     refundHint: 'Pengembalian dana diproses ke rekening bank pilihan Anda.',
   },
   {
@@ -34,7 +32,6 @@ export const PAYMENT_METHODS: PaymentMethodOption[] = [
     label: 'Mandiri Virtual Account',
     shortLabel: 'Mandiri VA',
     description: 'Verifikasi otomatis melalui Livin by Mandiri atau ATM Mandiri.',
-    vaPrefix: '89020',
     refundHint: 'Pengembalian dana diproses ke rekening bank pilihan Anda.',
   },
   {
@@ -43,7 +40,6 @@ export const PAYMENT_METHODS: PaymentMethodOption[] = [
     label: 'BNI Virtual Account',
     shortLabel: 'BNI VA',
     description: 'Verifikasi otomatis melalui wondr by BNI atau ATM BNI.',
-    vaPrefix: '88080',
     refundHint: 'Pengembalian dana diproses ke rekening bank pilihan Anda.',
   },
   {
@@ -52,7 +48,6 @@ export const PAYMENT_METHODS: PaymentMethodOption[] = [
     label: 'BRI Virtual Account',
     shortLabel: 'BRI VA',
     description: 'Verifikasi otomatis melalui BRImo atau ATM BRI.',
-    vaPrefix: '88120',
     refundHint: 'Pengembalian dana diproses ke rekening bank pilihan Anda.',
   },
   {
@@ -91,7 +86,7 @@ export const PAYMENT_METHODS: PaymentMethodOption[] = [
 
 export const isEWalletPaymentMethod = (method?: string): boolean => {
   const normalized = String(method || '').trim().toUpperCase();
-  return normalized === 'GOPAY' || normalized === 'OVO' || normalized === 'DANA';
+  return normalized === 'GOPAY' || normalized === 'OVO' || normalized === 'DANA' || normalized === 'SHOPEEPAY';
 };
 
 export const isPendingPaymentStatus = (status?: string): boolean => {
@@ -147,9 +142,25 @@ export const formatPaymentMethodLabel = (method?: string): string => {
   const matched = PAYMENT_METHODS.find((m) => m.code === normalized);
   if (matched) return matched.label;
   if (normalized === 'CREDIT_CARD') return 'Kartu Kredit / Debit';
+  if (normalized === 'PERMATA_VA') return 'Permata Virtual Account';
+  if (normalized === 'CIMB_VA') return 'CIMB Niaga Virtual Account';
+  if (normalized === 'BANK_TRANSFER') return 'Virtual Account';
+  if (normalized === 'SHOPEEPAY') return 'ShopeePay';
+  if (normalized === 'CSTORE') return 'Alfamart / Indomaret';
+  if (normalized === 'AKULAKU') return 'Akulaku PayLater';
+  if (normalized === 'FREE') return 'Gratis (Promo)';
   if (normalized === 'MIDTRANS_SNAP') return 'Midtrans Snap';
   if (!normalized || normalized === 'SANDBOX_PAYMENT') return 'Simulasi Pembayaran';
   return normalized;
+};
+
+export const describePaymentMethod = (method?: string, status?: string): string => {
+  const normalized = String(method || '').trim().toUpperCase();
+  if (normalized === 'FREE') return 'Gratis (Promo)';
+  if (normalized === 'MIDTRANS_SNAP') {
+    return isPendingPaymentStatus(status) ? 'Dipilih di jendela Midtrans' : 'Midtrans';
+  }
+  return formatPaymentMethodLabel(method);
 };
 
 export const defaultBankNameFromPaymentMethod = (method?: string): string => {
@@ -162,12 +173,18 @@ export const defaultBankNameFromPaymentMethod = (method?: string): string => {
       return 'Bank BNI';
     case 'BRI_VA':
       return 'Bank BRI';
+    case 'PERMATA_VA':
+      return 'Bank Permata';
+    case 'CIMB_VA':
+      return 'Bank CIMB Niaga';
     case 'GOPAY':
       return 'GoPay';
     case 'OVO':
       return 'OVO';
     case 'DANA':
       return 'DANA';
+    case 'SHOPEEPAY':
+      return 'ShopeePay';
     default:
       return '';
   }
@@ -178,11 +195,4 @@ export const maskPaymentAccount = (account?: string): string => {
   if (!clean) return '';
   if (clean.length <= 6) return clean;
   return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
-};
-
-export const generateDummyVANumber = (method: PaymentMethodCode): string => {
-  const opt = PAYMENT_METHODS.find((m) => m.code === method);
-  const prefix = opt?.vaPrefix || '88010';
-  const rand = Math.floor(1000000000 + Math.random() * 9000000000).toString();
-  return `${prefix}${rand}`;
 };

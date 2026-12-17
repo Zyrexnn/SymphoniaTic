@@ -209,9 +209,9 @@ export {
   PAYMENT_METHODS,
   isEWalletPaymentMethod,
   formatPaymentMethodLabel,
+  describePaymentMethod,
   defaultBankNameFromPaymentMethod,
   maskPaymentAccount,
-  generateDummyVANumber,
 } from '@/lib/paymentUtils';
 export type { PaymentMethodCode, PaymentMethodOption };
 
@@ -582,9 +582,6 @@ export const createOrderAPI = async (payload: {
   promoCode?: string;
   seatNumbers?: string[];
   attendeeNames?: string[];
-  paymentMethod: PaymentMethodCode;
-  paymentAccount?: string;
-  paymentAccountHolder?: string;
 }) => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const userToken = getUserToken();
@@ -1148,6 +1145,7 @@ export const submitUserRefundAPI = (
     accountHolder?: string;
     reason: string;
     useOriginalPaymentMethod?: boolean;
+    saveAsDefault?: boolean;
   }
 ): Promise<APIResponse<RefundRecord>> =>
   authFetch(`/user/orders/${encodeURIComponent(orderCode)}/refund`, {

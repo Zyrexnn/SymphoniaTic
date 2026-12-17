@@ -11,6 +11,8 @@ test('resolveSandboxSimulationFlag only enables simulation in non-production whe
   assert.equal(resolveSandboxSimulationFlag('', 'true'), true);
   assert.equal(resolveSandboxSimulationFlag('false', 'false'), false);
   assert.equal(resolveSandboxSimulationFlag('false', ''), false);
+  assert.equal(resolveSandboxSimulationFlag('', ''), false);
+  assert.equal(resolveSandboxSimulationFlag(undefined, undefined), false);
   assert.equal(resolveSandboxSimulationFlag('true', 'true'), false);
   assert.equal(resolveSandboxSimulationFlag('TRUE', 'TRUE'), false);
 });

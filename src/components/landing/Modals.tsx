@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useId, useMemo } from 'react';
+﻿import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import {
   X,
   CheckCircle2,
@@ -18,9 +18,6 @@ import {
   Tag,
   LogIn,
   CreditCard,
-  Building2,
-  Smartphone,
-  ShieldCheck,
   ArrowLeft,
   ArrowRight,
   RefreshCw,
@@ -41,14 +38,21 @@ import {
   savePendingBookingDraft,
   readPendingBookingDraft,
   clearPendingBookingDraft,
-  PAYMENT_METHODS,
   isEWalletPaymentMethod,
   formatPaymentMethodLabel,
+  describePaymentMethod,
   maskPaymentAccount,
 } from './data';
-import type { EventItem, TicketCategory, OrderRecord, SeatItem, ValidatePromoResult, PromotionItem, PaymentMethodCode } from './data';
-import { openMidtransSnapPopup, hideMidtransSnapPopup, canUseSandboxSimulation } from '@/lib/midtrans';
+import type { EventItem, TicketCategory, OrderRecord, SeatItem, ValidatePromoResult, PromotionItem } from './data';
+import {
+  openMidtransSnapPopup,
+  hideMidtransSnapPopup,
+  canUseSandboxSimulation,
+  isMidtransSandboxMode,
+} from '@/lib/midtrans';
 import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
+import { isPollableStatus } from '@/lib/paymentPolling';
+import { usePaymentStatusPolling } from './usePaymentStatusPolling';
 import { useAuth } from '@/context/AuthContext';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
 import { countActiveEventTickets, computeCheckoutQuota } from '@/lib/checkoutQuota';
@@ -117,24 +121,59 @@ export const BookingModal: React.FC<BookingProps> = ({
   const [paymentInfoMessage, setPaymentInfoMessage] = useState<string | null>(null);
   const [paymentStep, setPaymentStep] = useState<'form' | 'payment'>('form');
   const [pendingOrder, setPendingOrder] = useState<OrderRecord | null>(null);
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethodCode>('BCA_VA');
-  const [ewalletPhone, setEwalletPhone] = useState(user?.phone || '');
   const [countdownSeconds, setCountdownSeconds] = useState(900);
   const [copiedField, setCopiedField] = useState<'orderCode' | 'amount' | null>(null);
+  const syncInFlightRef = useRef(false);
+
+  const { lastCheckedAt, isChecking: isPollingChecking } = usePaymentStatusPolling({
+    orderCode: pendingOrder?.orderCode ?? null,
+    enabled: paymentStep === 'payment' && isPollableStatus(pendingOrder?.status),
+    onOrderUpdate: (updated) => {
+      setPendingOrder(updated);
+      const normalized = String(updated.status || '').toUpperCase();
+      if (normalized === 'ISSUED' || normalized === 'VERIFIED' || normalized === 'REMINDED') {
+        finalizeIssuedOrder(updated);
+        return;
+      }
+      if (normalized === 'EXPIRED' || normalized === 'CANCELLED' || normalized === 'FAILED') {
+        setPaymentInfoMessage(null);
+        setErrorMessage('Pembayaran telah kedaluwarsa atau dibatalkan. Kuota dan kursi telah dilepaskan.');
+        loadEventSeats();
+      }
+    },
+  });
 
   useEffect(() => {
-    if (user?.phone && !ewalletPhone) {
-      setEwalletPhone(user.phone);
+    if (paymentStep !== 'payment' || !pendingOrder) return;
+    const parsedExpiry = pendingOrder.paymentExpiredAt
+      ? Date.parse(pendingOrder.paymentExpiredAt)
+      : Number.NaN;
+    const deadlineMs = Number.isFinite(parsedExpiry)
+      ? parsedExpiry
+      : Date.now() + Math.max(0, countdownSeconds) * 1000;
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      setCountdownSeconds(remaining);
+    };
+
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        updateRemaining();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
     }
-  }, [user?.phone]);
-
-  useEffect(() => {
-    if (paymentStep !== 'payment') return;
-    const timer = window.setInterval(() => {
-      setCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [paymentStep]);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, [paymentStep, pendingOrder?.orderCode, pendingOrder?.paymentExpiredAt]);
 
   useEffect(() => {
     if (
@@ -360,11 +399,6 @@ export const BookingModal: React.FC<BookingProps> = ({
     window.location.href = `/login?redirect=${encodeURIComponent(currentPath)}`;
   };
 
-  const normalizedEwalletDigits = ewalletPhone.replace(/\D/g, '');
-  const isSelectedEWallet = isEWalletPaymentMethod(selectedPaymentMethod);
-  const selectedPaymentOption =
-    PAYMENT_METHODS.find((m) => m.code === selectedPaymentMethod) || PAYMENT_METHODS[0];
-
   const finalizeIssuedOrder = (issuedOrder: OrderRecord) => {
     hideMidtransSnapPopup();
     if (user && isEWalletPaymentMethod(issuedOrder.paymentMethod) && issuedOrder.paymentAccount) {
@@ -389,12 +423,18 @@ export const BookingModal: React.FC<BookingProps> = ({
     onSubmit(issuedPreviewOrder);
   };
 
-  const handleSyncPendingPayment = async (targetOrder?: OrderRecord | null) => {
+  const handleSyncPendingPayment = async (
+    targetOrder?: OrderRecord | null,
+    opts?: { preserveInfoOnPending?: boolean }
+  ) => {
     const activeOrder = targetOrder || pendingOrder;
-    if (!activeOrder || isSyncingPayment) return;
+    if (!activeOrder || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setIsSyncingPayment(true);
     setErrorMessage(null);
-    setPaymentInfoMessage(null);
+    if (!opts?.preserveInfoOnPending) {
+      setPaymentInfoMessage(null);
+    }
     try {
       const syncRes = await syncOrderPaymentAPI(activeOrder.orderCode);
       if (syncRes.success && syncRes.data) {
@@ -406,14 +446,17 @@ export const BookingModal: React.FC<BookingProps> = ({
           return;
         }
         if (normalized === 'EXPIRED' || normalized === 'CANCELLED' || normalized === 'FAILED') {
+          setPaymentInfoMessage(null);
           setErrorMessage(
             syncRes.message || 'Pembayaran telah kedaluwarsa atau dibatalkan. Kuota dan kursi telah dilepaskan.'
           );
           loadEventSeats();
           return;
         }
-        setPaymentInfoMessage(
-          syncRes.message || 'Pembayaran masih menunggu penyelesaian di Midtrans. Silakan selesaikan transaksi lalu periksa kembali.'
+        setPaymentInfoMessage((prev) =>
+          opts?.preserveInfoOnPending && prev
+            ? prev
+            : syncRes.message || 'Pembayaran masih menunggu penyelesaian di Midtrans. Status diperiksa otomatis setiap beberapa detik.'
         );
       } else {
         setErrorMessage(syncRes.message || 'Gagal memeriksa status pembayaran ke server.');
@@ -421,6 +464,7 @@ export const BookingModal: React.FC<BookingProps> = ({
     } catch {
       setErrorMessage('Gagal terhubung ke server untuk memeriksa status pembayaran.');
     } finally {
+      syncInFlightRef.current = false;
       setIsSyncingPayment(false);
     }
   };
@@ -463,7 +507,8 @@ export const BookingModal: React.FC<BookingProps> = ({
   };
 
   const handleSandboxSimulate = async (action: 'settlement' | 'expire') => {
-    if (!pendingOrder || isSyncingPayment) return;
+    if (!pendingOrder || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setIsSyncingPayment(true);
     setErrorMessage(null);
     setPaymentInfoMessage(null);
@@ -486,6 +531,7 @@ export const BookingModal: React.FC<BookingProps> = ({
     } catch {
       setErrorMessage('Gagal terhubung ke server untuk simulasi sandbox.');
     } finally {
+      syncInFlightRef.current = false;
       setIsSyncingPayment(false);
     }
   };
@@ -500,23 +546,24 @@ export const BookingModal: React.FC<BookingProps> = ({
       },
       onPending: () => {
         setPaymentInfoMessage(
-          'Instruksi pembayaran telah dibuat di Midtrans. Setelah Anda menyelesaikan pembayaran, klik "Periksa Status Pembayaran".'
+          'Instruksi pembayaran telah dibuat di Midtrans. Status diperiksa otomatis setiap beberapa detik.'
         );
-        void handleSyncPendingPayment(orderData);
+        void handleSyncPendingPayment(orderData, { preserveInfoOnPending: true });
       },
       onError: () => {
         setErrorMessage('Terjadi kesalahan saat memproses pembayaran di Midtrans. Anda dapat membuka ulang halaman pembayaran.');
       },
       onClose: () => {
         setPaymentInfoMessage(
-          'Popup Midtrans ditutup sebelum konfirmasi selesai. Klik "Buka Halaman Pembayaran Midtrans" untuk melanjutkan atau "Periksa Status Pembayaran" jika sudah membayar.'
+          'Popup Midtrans ditutup sebelum konfirmasi selesai. Status diperiksa otomatis, atau klik "Buka Halaman Pembayaran Midtrans" untuk melanjutkan.'
         );
+        void handleSyncPendingPayment(orderData, { preserveInfoOnPending: true });
       },
     });
 
     if (mode === 'redirect') {
       setPaymentInfoMessage(
-        'Halaman pembayaran Midtrans dibuka di tab baru. Setelah selesai membayar, kembali ke halaman ini dan klik "Periksa Status Pembayaran".'
+        'Halaman pembayaran Midtrans dibuka di tab baru. Setelah selesai membayar, kembali ke halaman ini (status diperiksa otomatis setiap beberapa detik).'
       );
     } else if (mode === 'unavailable') {
       setErrorMessage('Sesi pembayaran Midtrans tidak tersedia. Silakan muat ulang halaman atau coba buat pesanan baru.');
@@ -551,10 +598,6 @@ export const BookingModal: React.FC<BookingProps> = ({
       setErrorMessage(`Silakan pilih tepat ${quantity} nomor kursi pada denah sebelum melanjutkan.`);
       return;
     }
-    if (isSelectedEWallet && (normalizedEwalletDigits.length < 9 || normalizedEwalletDigits.length > 15)) {
-      setErrorMessage(`Masukkan nomor HP ${selectedPaymentOption.label} yang valid (9 hingga 15 digit angka).`);
-      return;
-    }
 
     setConfirmCheckoutOpen(true);
   };
@@ -578,9 +621,6 @@ export const BookingModal: React.FC<BookingProps> = ({
         promoCode: appliedPromo ? appliedPromo.code : undefined,
         seatNumbers: selectedSeats.length > 0 ? selectedSeats : undefined,
         attendeeNames: resolvedAttendees,
-        paymentMethod: selectedPaymentMethod,
-        paymentAccount: isSelectedEWallet ? normalizedEwalletDigits : '',
-        paymentAccountHolder: userName.trim(),
       });
 
       if (res.success && res.data) {
@@ -633,13 +673,11 @@ export const BookingModal: React.FC<BookingProps> = ({
   const tierMap = useMemo(() => getCategoryTierMap(event.categories || []), [event.categories]);
   const selectedTierMeta = tierMap.get(selectedCat.id);
   const seatsReady = eventSeats.length === 0 || selectedSeats.length === quantity;
-  const ewalletReady = !isSelectedEWallet || (normalizedEwalletDigits.length >= 9 && normalizedEwalletDigits.length <= 15);
   const canSubmit =
     !isSubmitting &&
     !isSelectedSoldOut &&
     maxAllowedTickets > 0 &&
     seatsReady &&
-    ewalletReady &&
     userName.trim().length > 0 &&
     userEmail.trim().length > 0;
 
@@ -697,6 +735,14 @@ export const BookingModal: React.FC<BookingProps> = ({
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </>
                 )}
+              </button>
+            ) : pendingOrder && !isPollableStatus(pendingOrder.status) ? (
+              <button
+                type="button"
+                onClick={handleResetForNewOrder}
+                className="min-h-[48px] shrink-0 rounded-none bg-[#141413] text-[#D4FF2A] border border-[#141413] font-bold hover:bg-[#2A2A28] transition-colors px-5 py-3 text-xs uppercase tracking-wider flex items-center justify-center gap-2"
+              >
+                <span>Pilih Ulang Kursi</span>
               </button>
             ) : (
               <button
@@ -795,68 +841,89 @@ export const BookingModal: React.FC<BookingProps> = ({
           <div className="lg:col-span-7 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFDDD6] pb-4">
               <div className="flex flex-wrap items-center gap-3 text-xs uppercase tracking-[0.12em]">
-                <span className="text-[#6E6D68] font-semibold">01 Detail &amp; Metode</span>
+                <span className="text-[#6E6D68] font-semibold">01 Detail &amp; Kursi</span>
                 <span className="text-[#DFDDD6]" aria-hidden="true">/</span>
                 <span className="inline-flex items-center gap-2 text-[#141413] font-bold">
                   <span className="font-mono px-2 py-0.5 bg-[#D4FF2A] border border-[#141413]">02</span>
                   <span>Selesaikan Pembayaran</span>
                 </span>
               </div>
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider px-2.5 py-1 bg-[#141413] text-[#D4FF2A]">
-                Midtrans Snap Gateway
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {isMidtransSandboxMode() && (
+                  <div
+                    data-testid="sandbox-hint"
+                    className="inline-flex items-center gap-2 text-[11px] font-mono px-2.5 py-1 bg-[#F4F3EF] border border-[#141413] text-[#141413]"
+                  >
+                    <span className="font-bold uppercase tracking-wider">Mode Sandbox</span>
+                    <a
+                      href="https://simulator.sandbox.midtrans.com"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-semibold hover:opacity-80 inline-flex items-center gap-1"
+                    >
+                      <span>Buka simulator Midtrans</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                )}
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider px-2.5 py-1 bg-[#141413] text-[#D4FF2A]">
+                  Midtrans Snap Gateway
+                </span>
+              </div>
             </div>
 
-            {errorMessage && (
-              <div
-                role="alert"
-                className="p-4 bg-[#C81E1E]/10 border border-[#C81E1E] text-[#C81E1E] text-sm rounded-none flex items-start gap-3"
-              >
-                <AlertCircle className="w-5 h-5 shrink-0 text-[#C81E1E] mt-0.5" aria-hidden="true" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
+            <div aria-live="polite" data-testid="payment-status-banner" className="space-y-3">
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="p-4 bg-[#C81E1E]/10 border border-[#C81E1E] text-[#C81E1E] text-sm rounded-none flex items-start gap-3"
+                >
+                  <AlertCircle className="w-5 h-5 shrink-0 text-[#C81E1E] mt-0.5" aria-hidden="true" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
 
-            {paymentInfoMessage && (
-              <InfoAlert
-                variant={String(pendingOrder.status).toUpperCase() === 'CANCELLED' ? 'info' : 'success'}
-                description={paymentInfoMessage}
-              />
-            )}
+              {paymentInfoMessage && (
+                <InfoAlert
+                  variant="info"
+                  description={paymentInfoMessage}
+                />
+              )}
 
-            {countdownSeconds === 0 && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
-              <InfoAlert
-                variant="warning"
-                title="Batas Waktu Pembayaran Telah Berakhir"
-                description="Sesi pembayaran untuk pesanan ini telah habis. Periksa status terbaru atau buat pesanan baru agar kursi tidak tertahan."
-                action={
-                  <button
-                    type="button"
-                    onClick={handleResetForNewOrder}
-                    className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
-                  >
-                    Buat Pesanan Baru
-                  </button>
-                }
-              />
-            )}
+              {countdownSeconds === 0 && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
+                <InfoAlert
+                  variant="warning"
+                  title="Batas Waktu Pembayaran Telah Berakhir"
+                  description="Sesi pembayaran untuk pesanan ini telah habis. Periksa status terbaru atau buat pesanan baru agar kursi tidak tertahan."
+                  action={
+                    <button
+                      type="button"
+                      onClick={handleResetForNewOrder}
+                      className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
+                    >
+                      Buat Pesanan Baru
+                    </button>
+                  }
+                />
+              )}
 
-            {['CANCELLED', 'EXPIRED', 'FAILED'].includes(String(pendingOrder.status).toUpperCase()) && (
-              <InfoAlert
-                variant="danger"
-                title={`Pesanan ${pendingOrder.status}`}
-                description="Pesanan ini sudah tidak aktif dan kursi telah dikembalikan ke sistem. Silakan buat pesanan baru jika ingin memesan kembali."
-                action={
-                  <button
-                    type="button"
-                    onClick={handleResetForNewOrder}
-                    className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
-                  >
-                    Pilih Ulang Kursi
-                  </button>
-                }
-              />
-            )}
+              {['CANCELLED', 'EXPIRED', 'FAILED'].includes(String(pendingOrder.status).toUpperCase()) && (
+                <InfoAlert
+                  variant="danger"
+                  title={`Pesanan ${pendingOrder.status}`}
+                  description="Pesanan ini sudah tidak aktif dan kursi telah dikembalikan ke sistem. Silakan buat pesanan baru jika ingin memesan kembali."
+                  action={
+                    <button
+                      type="button"
+                      onClick={handleResetForNewOrder}
+                      className="min-h-[38px] px-3.5 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none"
+                    >
+                      Pilih Ulang Kursi
+                    </button>
+                  }
+                />
+              )}
+            </div>
 
             <div className="rounded-none border border-[#141413] bg-white overflow-hidden">
               <div className="px-5 sm:px-6 py-4 bg-[#141413] text-[#F4F3EF] flex flex-wrap items-center justify-between gap-3">
@@ -864,7 +931,10 @@ export const BookingModal: React.FC<BookingProps> = ({
                   <CreditCard className="w-4 h-4 text-[#D4FF2A]" aria-hidden="true" />
                   <span className="text-sm font-bold tracking-wide">Menunggu Penyelesaian Pembayaran</span>
                 </div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums px-2.5 py-1 bg-[#232321] border border-[#3A3A36] text-[#D4FF2A]">
+                <div
+                  data-testid="payment-countdown"
+                  className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums px-2.5 py-1 bg-[#232321] border border-[#3A3A36] text-[#D4FF2A]"
+                >
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Sisa waktu {formattedCountdown}</span>
                 </div>
@@ -929,19 +999,10 @@ export const BookingModal: React.FC<BookingProps> = ({
                   </div>
                 </div>
 
-                {isSelectedEWallet && normalizedEwalletDigits && (
-                  <div className="p-3.5 bg-[#156E3F]/10 border border-[#156E3F] text-xs text-[#141413] flex items-start gap-2.5 leading-relaxed">
-                    <ShieldCheck className="w-4 h-4 text-[#156E3F] shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      Nomor {selectedPaymentOption.label} Anda (<strong className="font-mono">{normalizedEwalletDigits}</strong>) akan disimpan otomatis sebagai tujuan pengembalian dana 1-klik setelah pembayaran terkonfirmasi lunas.
-                    </span>
-                  </div>
-                )}
-
                 <ol className="text-xs sm:text-sm text-[#52514D] space-y-2 pl-5 list-decimal m-0 leading-relaxed">
-                  <li>Selesaikan pembayaran melalui jendela Midtrans Snap yang muncul (Virtual Account, QRIS, GoPay, atau Kartu).</li>
+                  <li>Selesaikan pembayaran melalui jendela Midtrans Snap yang muncul sesuai kanal pembayaran yang tersedia.</li>
                   <li>Jika popup tertutup atau terblokir, klik tombol <strong>Buka Halaman Pembayaran Midtrans</strong> di bawah.</li>
-                  <li>Setelah transaksi lunas, klik <strong>Periksa Status Pembayaran</strong> untuk menerbitkan E-Ticket resmi dan mengirimnya ke email Anda.</li>
+                  <li>Setelah transaksi lunas, status diperiksa otomatis dan E-Ticket resmi akan diterbitkan serta dikirim ke email Anda.</li>
                 </ol>
 
                 <div className="pt-2 border-t border-[#DFDDD6] flex flex-col sm:flex-row gap-3">
@@ -956,7 +1017,7 @@ export const BookingModal: React.FC<BookingProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={isSyncingPayment}
+                    disabled={isSyncingPayment || !isPollableStatus(pendingOrder.status)}
                     onClick={() => handleSyncPendingPayment(pendingOrder)}
                     className="sm:w-1/2 min-h-[48px] bg-[#D4FF2A] hover:bg-[#C2EE1A] text-[#141413] border border-[#141413] font-bold uppercase tracking-wider py-3 px-5 text-xs rounded-none inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] focus-visible:ring-offset-2"
                   >
@@ -972,6 +1033,32 @@ export const BookingModal: React.FC<BookingProps> = ({
                       </>
                     )}
                   </button>
+                </div>
+
+                <div
+                  data-testid="payment-last-checked"
+                  className="min-h-[20px] flex items-center gap-1.5 text-[11px] font-mono text-[#52514D]"
+                >
+                  {isPollableStatus(pendingOrder.status) ? (
+                    <>
+                      <Loader2
+                        className={`w-3 h-3 shrink-0 ${isPollingChecking ? 'animate-spin opacity-100' : 'opacity-0'}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {lastCheckedAt
+                          ? `Memeriksa otomatis, terakhir pukul ${new Intl.DateTimeFormat('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              second: '2-digit',
+                              hour12: false,
+                            }).format(lastCheckedAt)}`
+                          : 'Memeriksa status pembayaran otomatis setiap beberapa detik'}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Pemeriksaan otomatis berhenti.</span>
+                  )}
                 </div>
 
                 <p className="text-[11px] text-[#6E6D68] m-0 leading-relaxed">
@@ -1066,40 +1153,48 @@ export const BookingModal: React.FC<BookingProps> = ({
               <div className="border-t border-[#DFDDD6] pt-4 space-y-2.5 text-sm">
                 <div className="flex justify-between gap-3">
                   <span className="text-[#52514D]">Pertunjukan</span>
-                  <span className="font-bold text-[#141413] text-right">{event.title}</span>
+                  <span className="font-bold text-[#141413] text-right">
+                    {pendingOrder.eventTitle || event.title}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-[#52514D]">Pemesan</span>
-                  <span className="font-semibold text-[#141413] text-right truncate">{userName}</span>
+                  <span className="font-semibold text-[#141413] text-right truncate">
+                    {pendingOrder.userName}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-[#52514D]">Kategori &amp; Jumlah</span>
                   <span className="font-mono text-[#141413] text-right">
-                    {selectedCat.name} ({quantity}x)
+                    {pendingOrder.categoryName} ({pendingOrder.quantity}x)
                   </span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-[#52514D]">Nomor Kursi</span>
                   <span className="font-mono font-bold text-[#141413] text-right">
-                    {selectedSeats.length > 0 ? selectedSeats.join(', ') : 'Sesuai Kategori'}
+                    {pendingOrder.seatNumbers?.trim() || 'Sesuai Kategori'}
                   </span>
                 </div>
-                <div className="flex justify-between gap-3">
+                <div data-testid="payment-method-row" className="flex justify-between gap-3">
                   <span className="text-[#52514D]">Metode Pembayaran</span>
-                  <span className="font-bold text-[#141413] text-right">{selectedPaymentOption.label}</span>
+                  <span className="font-bold text-[#141413] text-right">
+                    {describePaymentMethod(pendingOrder.paymentMethod, pendingOrder.status)}
+                  </span>
                 </div>
               </div>
               <div className="border-t border-[#DFDDD6] pt-4 space-y-1.5">
-                {appliedPromo && (
+                {pendingOrder.promoCode && (pendingOrder.discountAmount ?? 0) > 0 && (
                   <div className="flex justify-between gap-3 text-xs font-bold text-[#156E3F]">
-                    <span>Diskon ({appliedPromo.code})</span>
-                    <span className="font-mono tabular-nums">-{formatIDR(discountAmount)}</span>
+                    <span>Diskon ({pendingOrder.promoCode})</span>
+                    <span className="font-mono tabular-nums">
+                      -{formatIDR(pendingOrder.discountAmount ?? 0)}
+                    </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-3 pt-1">
                   <span className="text-sm font-bold text-[#52514D]">Total Bayar</span>
                   <span className="font-display text-2xl font-extrabold text-[#141413] tabular-nums">
-                    {formatIDR(totalPrice)}
+                    {formatIDR(pendingOrder.totalPrice)}
                   </span>
                 </div>
               </div>
@@ -1544,136 +1639,25 @@ export const BookingModal: React.FC<BookingProps> = ({
               })()}
             </section>
 
-            <section className="rounded-none border border-[#DFDDD6] bg-white p-5 sm:p-6 space-y-5">
+            <section
+              data-testid="checkout-payment-note"
+              className="rounded-none border border-[#DFDDD6] bg-white p-5 sm:p-6 space-y-3"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-[#141413] m-0 flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-[#141413]" aria-hidden="true" />
-                    <span>5. Metode Pembayaran</span>
-                  </h3>
-                  <p className="text-xs text-[#52514D] mt-0.5 m-0">
-                    Pilih preferensi kanal pembayaran. Pilihan akhir (VA, QRIS, E-Wallet, atau Kartu) dikonfirmasi langsung di jendela Midtrans Snap.
-                  </p>
-                </div>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-[#141413] m-0 flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[#141413]" aria-hidden="true" />
+                  <span>5. Pembayaran</span>
+                </h3>
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 bg-[#141413] text-[#D4FF2A] border border-[#141413]">
-                  Midtrans Snap Gateway
+                  {totalPrice <= 0 ? 'Gratis (Promo)' : 'Midtrans Snap Gateway'}
                 </span>
               </div>
 
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#52514D] flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Virtual Account Bank</span>
-                  </span>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {PAYMENT_METHODS.filter((m) => m.group === 'VA').map((method) => {
-                      const active = selectedPaymentMethod === method.code;
-                      return (
-                        <button
-                          key={method.code}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPaymentMethod(method.code);
-                            setErrorMessage(null);
-                          }}
-                          className={`min-h-[52px] p-3 text-left border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
-                            active
-                              ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
-                              : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
-                          }`}
-                        >
-                          <span className="text-xs font-bold block">{method.shortLabel}</span>
-                          <span className="text-[11px] text-[#52514D] block truncate mt-0.5">Transfer otomatis</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#52514D] flex items-center gap-1.5">
-                      <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>E-Wallet</span>
-                    </span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#156E3F]">
-                      Tersimpan otomatis untuk Refund 1-Klik
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {PAYMENT_METHODS.filter((m) => m.group === 'EWALLET').map((method) => {
-                      const active = selectedPaymentMethod === method.code;
-                      return (
-                        <button
-                          key={method.code}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPaymentMethod(method.code);
-                            setErrorMessage(null);
-                          }}
-                          className={`min-h-[52px] p-3 text-center border rounded-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
-                            active
-                              ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
-                              : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
-                          }`}
-                        >
-                          <span className="text-xs font-bold block">{method.label}</span>
-                          <span className="text-[10px] text-[#52514D] block mt-0.5">Auto-Refund</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {isSelectedEWallet && (
-                  <div className="p-4 bg-[#F4F3EF] border border-[#141413] space-y-2">
-                    <TextInputField
-                      theme="light"
-                      label={`Nomor HP ${selectedPaymentOption.label}`}
-                      type="tel"
-                      inputMode="numeric"
-                      required
-                      placeholder="Contoh: 081234567890"
-                      value={ewalletPhone}
-                      onValueChange={(val) => setEwalletPhone(val.replace(/[^\d\s+-]/g, ''))}
-                      hint="Disimpan otomatis setelah pembayaran lunas agar pengajuan refund 1-klik tidak perlu mengisi rekening ulang."
-                      className="font-mono"
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#52514D] flex items-center gap-1.5">
-                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>QRIS Nasional</span>
-                  </span>
-                  {PAYMENT_METHODS.filter((m) => m.group === 'QRIS').map((method) => {
-                    const active = selectedPaymentMethod === method.code;
-                    return (
-                      <button
-                        key={method.code}
-                        type="button"
-                        onClick={() => {
-                          setSelectedPaymentMethod(method.code);
-                          setErrorMessage(null);
-                        }}
-                        className={`w-full min-h-[52px] p-3.5 text-left border rounded-none transition-colors flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] ${
-                          active
-                            ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
-                            : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
-                        }`}
-                      >
-                        <div>
-                          <span className="text-xs font-bold block">{method.label}</span>
-                          <span className="text-[11px] text-[#52514D] block mt-0.5">{method.description}</span>
-                        </div>
-                        <QrCode className="w-5 h-5 shrink-0 text-[#141413]" aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <p className="text-xs sm:text-sm text-[#52514D] m-0 leading-relaxed">
+                {totalPrice <= 0
+                  ? 'Seluruh tagihan ditanggung oleh kode promo aktif. E-Ticket akan diterbitkan langsung tanpa jendela pembayaran.'
+                  : 'Metode pembayaran dipilih langsung di jendela Midtrans Snap setelah pesanan dibuat (sesuai kanal yang aktif di Midtrans). Kursi dan kuota ditahan sementara hingga batas waktu pembayaran berakhir.'}
+              </p>
             </section>
           </div>
 
@@ -1752,9 +1736,11 @@ export const BookingModal: React.FC<BookingProps> = ({
                       {selectedSeats.length > 0 ? selectedSeats.join(', ') : 'Menunggu pilihan'}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-3 items-start">
+                  <div data-testid="checkout-method-row" className="flex justify-between gap-3 items-start">
                     <span className="text-[#52514D]">Metode Bayar</span>
-                    <span className="text-[#141413] font-bold text-right">{selectedPaymentOption.shortLabel}</span>
+                    <span className="text-[#141413] font-bold text-right">
+                      {totalPrice <= 0 ? 'Gratis (Promo)' : 'Dipilih di jendela Midtrans'}
+                    </span>
                   </div>
                 </div>
 
@@ -1825,7 +1811,7 @@ export const BookingModal: React.FC<BookingProps> = ({
                 Periksa Ringkasan Sebelum Bayar
               </h3>
               <p className="text-xs text-[#52514D] m-0 leading-relaxed">
-                Pastikan data pemesan, nomor kursi, dan metode pembayaran sudah sesuai. Kursi akan ditahan sementara setelah pesanan dibuat.
+                Pastikan data pemesan dan nomor kursi sudah sesuai. Kursi akan ditahan sementara setelah pesanan dibuat.
               </p>
             </div>
 
@@ -1850,10 +1836,24 @@ export const BookingModal: React.FC<BookingProps> = ({
                   <span className="font-mono font-bold text-[#141413] text-right min-w-0 break-words">{selectedSeats.join(', ')}</span>
                 </div>
               )}
-              <div className="flex justify-between gap-3">
+              <div data-testid="checkout-method-row" className="flex justify-between gap-3">
                 <span className="text-[#52514D] shrink-0">Metode Bayar</span>
-                <span className="font-bold text-[#141413] text-right min-w-0 break-words">{selectedPaymentOption.label}</span>
+                <span className="font-bold text-[#141413] text-right min-w-0 break-words">
+                  {totalPrice <= 0 ? 'Gratis (Promo)' : 'Dipilih di jendela Midtrans'}
+                </span>
               </div>
+              {appliedPromo && discountAmount > 0 && (
+                <>
+                  <div className="flex justify-between gap-3 pt-2 border-t border-[#DFDDD6] text-xs">
+                    <span className="text-[#52514D] shrink-0">Subtotal</span>
+                    <span className="font-mono text-[#141413] tabular-nums">{formatIDR(rawSubtotal)}</span>
+                  </div>
+                  <div className="flex justify-between gap-3 text-xs font-bold text-[#156E3F]">
+                    <span className="shrink-0">Diskon Promo ({appliedPromo.code})</span>
+                    <span className="font-mono tabular-nums">-{formatIDR(discountAmount)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between gap-3 pt-2 border-t border-[#DFDDD6]">
                 <span className="font-bold text-[#141413]">Total Pembayaran</span>
                 <span className="font-display text-lg sm:text-xl font-extrabold text-[#141413] tabular-nums">
@@ -2040,7 +2040,7 @@ export const ETicketConfirmation: React.FC<ConfirmProps> = ({ order, onClose }) 
                   <span className="text-xs text-[#6E6D68] block mb-0.5">Total Pembayaran</span>
                   <span className="font-bold text-[#141413] tabular-nums">{formatIDR(order.totalPrice)}</span>
                   <span className="block text-[11px] text-[#52514D] mt-0.5">
-                    {formatPaymentMethodLabel(order.paymentMethod)}
+                    {describePaymentMethod(order.paymentMethod, order.status)}
                     {order.paymentAccount ? ` (${maskPaymentAccount(order.paymentAccount)})` : ''}
                   </span>
                   {order.discountAmount && order.discountAmount > 0 ? (
@@ -2147,6 +2147,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   const [foundOrder, setFoundOrder] = useState<OrderRecord | null>(null);
   const [localOrders, setLocalOrders] = useState<OrderRecord[]>(orders);
   const [syncingCode, setSyncingCode] = useState<string | null>(null);
+  const syncInFlightRef = useRef<string | null>(null);
   const [confirmCancelCode, setConfirmCancelCode] = useState<string | null>(null);
   const [confirmSandboxCode, setConfirmSandboxCode] = useState<string | null>(null);
   const [cancelEmailInput, setCancelEmailInput] = useState('');
@@ -2159,7 +2160,8 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   }, [orders]);
 
   const handleSyncDrawerOrder = async (target: OrderRecord) => {
-    if (syncingCode) return;
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = target.orderCode;
     setSyncingCode(target.orderCode);
     setSyncNotice(null);
     try {
@@ -2167,9 +2169,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
       if (res.success && res.data) {
         const updated: OrderRecord = res.data;
         setSyncNotice(res.message || 'Status pembayaran berhasil diperbarui.');
-        if (foundOrder && foundOrder.orderCode === updated.orderCode) {
-          setFoundOrder(updated);
-        }
+        setFoundOrder((prev) => (prev && prev.orderCode === updated.orderCode ? updated : prev));
         setLocalOrders((prev) =>
           prev.map((item) => (item.orderCode === updated.orderCode ? updated : item))
         );
@@ -2179,6 +2179,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
     } catch {
       setSyncNotice('Gagal terhubung ke server untuk memeriksa status.');
     } finally {
+      syncInFlightRef.current = null;
       setSyncingCode(null);
     }
   };
@@ -2206,7 +2207,8 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   };
 
   const handleSandboxSimulateDrawerOrder = async (target: OrderRecord) => {
-    if (syncingCode) return;
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = target.orderCode;
     setSyncingCode(target.orderCode);
     setSyncNotice(null);
     setConfirmSandboxCode(null);
@@ -2216,9 +2218,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
       if (res.success && res.data) {
         const updated: OrderRecord = res.data;
         setSyncNotice(res.message || 'Simulasi pelunasan berhasil.');
-        if (foundOrder && foundOrder.orderCode === updated.orderCode) {
-          setFoundOrder(updated);
-        }
+        setFoundOrder((prev) => (prev && prev.orderCode === updated.orderCode ? updated : prev));
         setLocalOrders((prev) =>
           prev.map((item) => (item.orderCode === updated.orderCode ? updated : item))
         );
@@ -2228,12 +2228,14 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
     } catch {
       setSyncNotice('Gagal terhubung ke server untuk simulasi sandbox.');
     } finally {
+      syncInFlightRef.current = null;
       setSyncingCode(null);
     }
   };
 
   const handleCancelDrawerOrder = async (target: OrderRecord, customEmail?: string) => {
-    if (syncingCode) return;
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = target.orderCode;
     setSyncingCode(target.orderCode);
     setSyncNotice(null);
     setConfirmSandboxCode(null);
@@ -2245,9 +2247,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
         setSyncNotice(res.message || 'Pesanan berhasil dibatalkan.');
         setConfirmCancelCode(null);
         setCancelEmailInput('');
-        if (foundOrder && foundOrder.orderCode === updated.orderCode) {
-          setFoundOrder(updated);
-        }
+        setFoundOrder((prev) => (prev && prev.orderCode === updated.orderCode ? updated : prev));
         setLocalOrders((prev) =>
           prev.map((item) => (item.orderCode === updated.orderCode ? updated : item))
         );
@@ -2257,6 +2257,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
     } catch {
       setSyncNotice('Gagal terhubung ke server untuk membatalkan pesanan.');
     } finally {
+      syncInFlightRef.current = null;
       setSyncingCode(null);
     }
   };

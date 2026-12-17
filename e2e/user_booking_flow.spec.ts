@@ -46,7 +46,7 @@ test('user can browse concerts, pick a seat, pay via Midtrans Snap flow, and ope
           ...createdOrder,
           status: 'ISSUED',
           paymentStatus: 'settlement',
-          paymentMethod: createdOrder.paymentMethod || 'BCA_VA',
+          paymentMethod: 'BCA_VA',
         },
       }),
     });
@@ -75,7 +75,7 @@ test('user can browse concerts, pick a seat, pay via Midtrans Snap flow, and ope
   await dialog.getByLabel(/Nama Lengkap/i).fill('Penonton E2E');
   await dialog.getByLabel(/Alamat Email/i).fill(uniqueEmail);
 
-  await expect(dialog.getByText('5. Metode Pembayaran')).toBeVisible();
+  await expect(dialog.getByText('5. Pembayaran')).toBeVisible();
   const proceedButton = dialog.locator('aside button[type="submit"]:has-text("Lanjut ke Pembayaran")');
   await expect(proceedButton).toBeEnabled({ timeout: 10000 });
   await proceedButton.click();
