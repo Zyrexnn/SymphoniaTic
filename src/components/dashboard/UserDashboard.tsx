@@ -13,7 +13,7 @@ import {
   isEWalletPaymentMethod, formatPaymentMethodLabel, defaultBankNameFromPaymentMethod, maskPaymentAccount,
 } from '@/components/landing/data';
 import type { UserDashboardSummary, OrderRecord, RefundRecord, PromotionItem } from '@/components/landing/data';
-import { openMidtransSnapPopup, hideMidtransSnapPopup, isMidtransSandboxMode } from '@/lib/midtrans';
+import { openMidtransSnapPopup, hideMidtransSnapPopup, canUseSandboxSimulation } from '@/lib/midtrans';
 import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
 import { FullscreenWorkspace } from '@/components/ui/fullscreen-sheet';
@@ -520,6 +520,8 @@ function DirectRefundModal({
   );
 }
 
+type OrderActionNotice = { type: 'success' | 'error' | 'info'; text: string };
+
 function TicketCard({
   order,
   onOpenModal,
@@ -529,7 +531,7 @@ function TicketCard({
   order: OrderRecord;
   onOpenModal: (order: OrderRecord) => void;
   onRequestRefund?: (order: OrderRecord) => void;
-  onPaymentUpdated?: (msg?: string) => void;
+  onPaymentUpdated?: (notice?: OrderActionNotice) => void;
 }) {
   const [downloading, setDownloading] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -537,6 +539,7 @@ function TicketCard({
   const [resending, setResending] = useState(false);
   const [withdrawingRefund, setWithdrawingRefund] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmWithdrawRefund, setConfirmWithdrawRefund] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const normStatus = String(order.status || '').toUpperCase();
@@ -554,7 +557,17 @@ function TicketCard({
     try {
       const res = await syncOrderPaymentAPI(order.orderCode);
       if (onPaymentUpdated) {
-        onPaymentUpdated(res?.message);
+        onPaymentUpdated({
+          type: res?.success ? 'success' : 'error',
+          text: res?.message || (res?.success ? 'Status pembayaran berhasil diperbarui.' : 'Gagal memeriksa status pembayaran.'),
+        });
+      }
+    } catch {
+      if (onPaymentUpdated) {
+        onPaymentUpdated({
+          type: 'error',
+          text: 'Gagal terhubung ke server untuk memeriksa status pembayaran.',
+        });
       }
     } finally {
       setSyncing(false);
@@ -569,11 +582,17 @@ function TicketCard({
       const res = await cancelOrderAPI(order.orderCode, order.userEmail);
       setConfirmCancel(false);
       if (onPaymentUpdated) {
-        onPaymentUpdated(res?.message || 'Pesanan berhasil dibatalkan.');
+        onPaymentUpdated({
+          type: res?.success ? 'success' : 'error',
+          text: res?.message || (res?.success ? 'Pesanan berhasil dibatalkan.' : 'Gagal membatalkan pesanan.'),
+        });
       }
     } catch {
       if (onPaymentUpdated) {
-        onPaymentUpdated('Gagal terhubung ke server untuk membatalkan pesanan.');
+        onPaymentUpdated({
+          type: 'error',
+          text: 'Gagal terhubung ke server untuk membatalkan pesanan.',
+        });
       }
     } finally {
       setCancelling(false);
@@ -586,11 +605,17 @@ function TicketCard({
     try {
       const res = await resendETicketAPI(order.orderCode);
       if (onPaymentUpdated) {
-        onPaymentUpdated(res?.message || 'E-Ticket berhasil dikirim ulang ke email Anda.');
+        onPaymentUpdated({
+          type: res?.success ? 'success' : 'error',
+          text: res?.message || (res?.success ? 'E-Ticket berhasil dikirim ulang ke email Anda.' : 'Gagal mengirim ulang E-Ticket ke email.'),
+        });
       }
     } catch {
       if (onPaymentUpdated) {
-        onPaymentUpdated('Gagal mengirim ulang E-Ticket ke email.');
+        onPaymentUpdated({
+          type: 'error',
+          text: 'Gagal mengirim ulang E-Ticket ke email.',
+        });
       }
     } finally {
       setResending(false);
@@ -602,12 +627,19 @@ function TicketCard({
     setWithdrawingRefund(true);
     try {
       const res = await withdrawRefundAPI(order.orderCode);
+      setConfirmWithdrawRefund(false);
       if (onPaymentUpdated) {
-        onPaymentUpdated(res?.message || 'Pengajuan refund dibatalkan. Tiket Anda kembali aktif.');
+        onPaymentUpdated({
+          type: res?.success ? 'success' : 'error',
+          text: res?.message || (res?.success ? 'Pengajuan refund dibatalkan. Tiket Anda kembali aktif.' : 'Gagal membatalkan pengajuan refund.'),
+        });
       }
     } catch {
       if (onPaymentUpdated) {
-        onPaymentUpdated('Gagal terhubung ke server untuk membatalkan pengajuan refund.');
+        onPaymentUpdated({
+          type: 'error',
+          text: 'Gagal terhubung ke server untuk membatalkan pengajuan refund.',
+        });
       }
     } finally {
       setWithdrawingRefund(false);
@@ -615,7 +647,7 @@ function TicketCard({
   };
 
   const handleContinuePayment = () => {
-    openMidtransSnapPopup(order.snapToken || '', order.snapRedirectUrl, {
+    const mode = openMidtransSnapPopup(order.snapToken || '', order.snapRedirectUrl, {
       onSuccess: () => {
         void handleSyncPayment();
       },
@@ -626,6 +658,17 @@ function TicketCard({
         void handleSyncPayment();
       },
     });
+    if (mode === 'redirect' && onPaymentUpdated) {
+      onPaymentUpdated({
+        type: 'info',
+        text: 'Halaman pembayaran Midtrans dibuka di tab baru. Setelah selesai membayar, kembali ke halaman ini dan klik "Periksa Status".',
+      });
+    } else if (mode === 'unavailable' && onPaymentUpdated) {
+      onPaymentUpdated({
+        type: 'error',
+        text: 'Sesi pembayaran Midtrans tidak tersedia. Muat ulang halaman atau buat pesanan baru.',
+      });
+    }
   };
 
   const handleSandboxSimulate = async (action: 'settlement' | 'expire') => {
@@ -635,7 +678,17 @@ function TicketCard({
     try {
       const res = await simulateSandboxPaymentAPI(order.orderCode, action);
       if (onPaymentUpdated) {
-        onPaymentUpdated(res?.message);
+        onPaymentUpdated({
+          type: res?.success ? 'success' : 'error',
+          text: res?.message || (res?.success ? 'Simulasi pembayaran selesai.' : 'Gagal menjalankan simulasi sandbox.'),
+        });
+      }
+    } catch {
+      if (onPaymentUpdated) {
+        onPaymentUpdated({
+          type: 'error',
+          text: 'Gagal terhubung ke server untuk simulasi pembayaran sandbox.',
+        });
       }
     } finally {
       setSyncing(false);
@@ -874,7 +927,7 @@ function TicketCard({
                 </div>
               </div>
             )}
-            {isMidtransSandboxMode() && (
+            {canUseSandboxSimulation() && (
               <>
                 <button
                   type="button"
@@ -897,15 +950,41 @@ function TicketCard({
             )}
           </>
         ) : isRefundRequested ? (
-          <button
-            type="button"
-            onClick={handleWithdrawRefund}
-            disabled={withdrawingRefund}
-            className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E]/10 rounded-none transition-colors disabled:opacity-40"
-          >
-            <XCircle className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
-            <span>{withdrawingRefund ? 'Memproses...' : 'Batalkan Pengajuan Refund'}</span>
-          </button>
+          confirmWithdrawRefund ? (
+            <div className="w-full p-3.5 bg-[#C81E1E]/5 border border-[#C81E1E] space-y-2.5">
+              <p className="text-xs text-[#141413] m-0">
+                Yakin membatalkan pengajuan refund untuk <strong className="font-mono">{order.orderCode}</strong>? Tiket Anda akan kembali aktif.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleWithdrawRefund}
+                  disabled={withdrawingRefund}
+                  className="min-h-[44px] px-4 py-2 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                >
+                  {withdrawingRefund ? 'Memproses...' : 'Ya, Batalkan Refund'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmWithdrawRefund(false)}
+                  disabled={withdrawingRefund}
+                  className="min-h-[44px] px-4 py-2 bg-[#F4F3EF] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                >
+                  Kembali
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmWithdrawRefund(true)}
+              disabled={withdrawingRefund}
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold uppercase tracking-wider text-[#C81E1E] bg-white border border-[#C81E1E] hover:bg-[#C81E1E]/10 rounded-none transition-colors disabled:opacity-40"
+            >
+              <XCircle className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+              <span>Batalkan Pengajuan Refund</span>
+            </button>
+          )
         ) : isEventCancelled && onRequestRefund && ['ISSUED', 'VERIFIED', 'REMINDED'].includes(normStatus) ? (
           <button
             type="button"
@@ -1222,7 +1301,7 @@ function OrdersPanel() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTicket, setSelectedTicket] = useState<OrderRecord | null>(null);
   const [refundOrder, setRefundOrder] = useState<OrderRecord | null>(null);
-  const [refundSuccessMsg, setRefundSuccessMsg] = useState<string | null>(null);
+  const [orderNotice, setOrderNotice] = useState<OrderActionNotice | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1302,15 +1381,30 @@ function OrdersPanel() {
         ))}
       </div>
 
-      {refundSuccessMsg && (
-        <div role="status" className="p-4 bg-[#156E3F]/10 border border-[#156E3F] text-[#156E3F] text-xs sm:text-sm rounded-none flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{refundSuccessMsg}</span>
+      {orderNotice && (
+        <div
+          role={orderNotice.type === 'error' ? 'alert' : 'status'}
+          className={`p-4 border text-xs sm:text-sm rounded-none flex items-center justify-between gap-3 ${
+            orderNotice.type === 'error'
+              ? 'bg-[#C81E1E]/10 border-[#C81E1E] text-[#C81E1E]'
+              : orderNotice.type === 'info'
+              ? 'bg-[#8A5A00]/10 border-[#8A5A00] text-[#141413]'
+              : 'bg-[#156E3F]/10 border-[#156E3F] text-[#156E3F]'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            {orderNotice.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#C81E1E] mt-0.5 sm:mt-0" aria-hidden="true" />
+            ) : orderNotice.type === 'info' ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#8A5A00] mt-0.5 sm:mt-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#156E3F] mt-0.5 sm:mt-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0 break-words">{orderNotice.text}</span>
           </div>
           <button
             type="button"
-            onClick={() => setRefundSuccessMsg(null)}
+            onClick={() => setOrderNotice(null)}
             className="text-xs font-bold uppercase tracking-wider underline shrink-0"
           >
             Tutup
@@ -1354,8 +1448,8 @@ function OrdersPanel() {
               order={o}
               onOpenModal={(ord) => setSelectedTicket(ord)}
               onRequestRefund={(ord) => setRefundOrder(ord)}
-              onPaymentUpdated={(msg) => {
-                if (msg) setRefundSuccessMsg(msg);
+              onPaymentUpdated={(notice) => {
+                if (notice) setOrderNotice(notice);
                 load();
               }}
             />
@@ -1370,7 +1464,7 @@ function OrdersPanel() {
           onClose={() => setRefundOrder(null)}
           onSubmitted={(msg) => {
             setRefundOrder(null);
-            setRefundSuccessMsg(msg);
+            setOrderNotice({ type: 'success', text: msg });
             load();
           }}
         />
@@ -1384,6 +1478,7 @@ function RefundsPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [withdrawingCode, setWithdrawingCode] = useState<string | null>(null);
+  const [confirmWithdrawCode, setConfirmWithdrawCode] = useState<string | null>(null);
   const [refundNotice, setRefundNotice] = useState<{ variant: 'success' | 'danger'; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -1409,6 +1504,7 @@ function RefundsPanel() {
     try {
       const res = await withdrawRefundAPI(r.orderCode, r.userEmail);
       if (res.success) {
+        setConfirmWithdrawCode(null);
         setRefundNotice({
           variant: 'success',
           text: res.message || `Pengajuan refund untuk ${r.orderCode} dibatalkan. Tiket kembali aktif.`,
@@ -1539,14 +1635,35 @@ function RefundsPanel() {
                   <span className="text-[#52514D]">
                     Berubah pikiran? Pengajuan yang masih menunggu tinjauan admin dapat dibatalkan agar tiket kembali aktif.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleWithdrawRefund(r)}
-                    disabled={withdrawingCode === r.orderCode}
-                    className="min-h-[40px] px-4 py-2 bg-white text-[#C81E1E] border border-[#C81E1E] hover:bg-[#C81E1E]/10 text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
-                  >
-                    {withdrawingCode === r.orderCode ? 'Memproses...' : 'Batalkan Pengajuan Refund'}
-                  </button>
+                  {confirmWithdrawCode === r.orderCode ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleWithdrawRefund(r)}
+                        disabled={withdrawingCode === r.orderCode}
+                        className="min-h-[44px] px-4 py-2 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                      >
+                        {withdrawingCode === r.orderCode ? 'Memproses...' : 'Ya, Batalkan Refund'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmWithdrawCode(null)}
+                        disabled={withdrawingCode === r.orderCode}
+                        className="min-h-[44px] px-4 py-2 bg-white text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                      >
+                        Kembali
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmWithdrawCode(r.orderCode)}
+                      disabled={withdrawingCode === r.orderCode}
+                      className="min-h-[40px] px-4 py-2 bg-white text-[#C81E1E] border border-[#C81E1E] hover:bg-[#C81E1E]/10 text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                    >
+                      Batalkan Pengajuan Refund
+                    </button>
+                  )}
                 </div>
               )}
             </div>
