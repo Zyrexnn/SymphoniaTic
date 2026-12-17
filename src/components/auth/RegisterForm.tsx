@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import {
   requestRegisterOtpAPI,
@@ -120,9 +121,12 @@ function RegisterFormInner() {
 
           <div className="mb-8">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5">
-                SymphoniaTic.
-              </span>
+              <div className="inline-flex items-center gap-2">
+                <SymphoniaTicIcon variant="dark" className="w-6 h-6 shrink-0" />
+                <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5">
+                  SymphoniaTic.
+                </span>
+              </div>
               <span className="text-xs font-mono font-bold text-[#141413] bg-white border border-[#DFDDD6] px-2.5 py-1 rounded-none">
                 Langkah {step} dari 2
               </span>

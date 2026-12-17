@@ -1,6 +1,7 @@
 import React, { useState, useId } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, Loader2, Eye, EyeOff } from 'lucide-react';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 
 export const inputClass = [
   'w-full min-h-[46px] bg-white',
@@ -140,9 +141,12 @@ export const AuthShell: React.FC<{
       )}
       <div className="rounded-none border border-[#141413] bg-white p-6 sm:p-8">
         <div className="mb-7">
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5 inline-block">
-            SymphoniaTic.
-          </span>
+          <div className="inline-flex items-center gap-2">
+            <SymphoniaTicIcon variant="dark" className="w-6 h-6 shrink-0" />
+            <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5 inline-block">
+              SymphoniaTic.
+            </span>
+          </div>
           <h1 className="font-display text-3xl sm:text-4xl leading-[0.98] tracking-[-0.04em] font-extrabold text-[#141413] mt-3">
             {title}
           </h1>

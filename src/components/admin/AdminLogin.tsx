@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AdminThemeToggle } from './AdminThemeContext';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 
 interface AdminLoginProps {
   username: string;
@@ -163,8 +164,8 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             <CardHeader className="space-y-3 pb-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-none border border-border-strong bg-[#141413] text-[#D4FF2A] flex items-center justify-center shrink-0">
-                    <span className="font-display text-xl font-extrabold">S.</span>
+                  <div className="w-10 h-10 rounded-none border border-border-strong flex items-center justify-center shrink-0 overflow-hidden">
+                    <SymphoniaTicIcon variant="auto" className="w-10 h-10" />
                   </div>
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-foreground block">

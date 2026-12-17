@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import {
   passwordLoginAPI,
@@ -178,9 +179,12 @@ function LoginFormInner() {
           </div>
 
           <div className="mb-8">
-            <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5 inline-block">
-              SymphoniaTic.
-            </span>
+            <div className="inline-flex items-center gap-2">
+              <SymphoniaTicIcon variant="dark" className="w-6 h-6 shrink-0" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#141413] bg-[#D4FF2A] px-2 py-0.5 inline-block">
+                SymphoniaTic.
+              </span>
+            </div>
             <h1 className="font-display text-3xl sm:text-5xl leading-[0.98] tracking-[-0.04em] font-extrabold text-[#141413] mt-3">
               Masuk ke Akun
             </h1>

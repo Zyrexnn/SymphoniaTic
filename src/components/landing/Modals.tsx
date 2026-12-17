@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 import {
   formatIDR,
   createOrderAPI,
@@ -1980,15 +1981,18 @@ export const ETicketConfirmation: React.FC<ConfirmProps> = ({ order, onClose }) 
         >
           <div className="h-2 w-full bg-[#D4FF2A] border-b border-[#141413]" />
           <div className="px-6 py-4 border-b border-[#DFDDD6] bg-[#141413] text-[#F4F3EF] flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="font-display text-lg font-extrabold tracking-tight text-[#F4F3EF] block leading-tight">
-                SymphoniaTic<span className="text-[#D4FF2A]">.</span> Pass
-              </span>
-              <span className="text-xs text-[#B8B6AE]">
-                {activeTicket && tickets.length > 1
-                  ? `Pass Tiket ${activeTab + 1} dari ${tickets.length} · Kursi ${activeTicket.seatCode}`
-                  : 'Pass Masuk Konser Orkestra'}
-              </span>
+            <div className="flex items-center gap-3">
+              <SymphoniaTicIcon variant="light" className="w-8 h-8 shrink-0" />
+              <div>
+                <span className="font-display text-lg font-extrabold tracking-tight text-[#F4F3EF] block leading-tight">
+                  SymphoniaTic<span className="text-[#D4FF2A]">.</span> Pass
+                </span>
+                <span className="text-xs text-[#B8B6AE]">
+                  {activeTicket && tickets.length > 1
+                    ? `Pass Tiket ${activeTab + 1} dari ${tickets.length} · Kursi ${activeTicket.seatCode}`
+                    : 'Pass Masuk Konser Orkestra'}
+                </span>
+              </div>
             </div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#141413] bg-[#D4FF2A] px-3 py-1">
               {activeTicket?.status || order.status || 'VERIFIED'}

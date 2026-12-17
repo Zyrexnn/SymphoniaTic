@@ -15,6 +15,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { formatIDR, type AdminRole } from '../landing/data';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 import {
   Sidebar,
   SidebarContent,
@@ -159,8 +160,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           href="/"
           className="flex items-center gap-3 no-underline group rounded-none p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <div className="w-10 h-10 rounded-none border border-border-strong bg-[#141413] text-[#D4FF2A] flex items-center justify-center shrink-0 transition-colors">
-            <span className="font-display text-xl font-extrabold">S.</span>
+          <div className="w-10 h-10 rounded-none border border-border-strong flex items-center justify-center shrink-0 overflow-hidden">
+            <SymphoniaTicIcon variant="auto" className="w-10 h-10" />
           </div>
           {showExpanded && (
             <div className="min-w-0">

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { UserRecord } from './data';
 import { isNavItemActive } from '@/lib/navUtils';
+import { SymphoniaTicIcon } from '@/components/ui/BrandMark';
 
 interface HeaderProps {
   isScrolled?: boolean;
@@ -43,6 +44,10 @@ const BrandMark: React.FC<{ onDark?: boolean }> = ({ onDark = false }) => (
         : 'focus-visible:ring-[#141413] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F4F3EF]'
     }`}
   >
+    <SymphoniaTicIcon
+      variant={onDark ? 'light' : 'dark'}
+      className="w-7 h-7 sm:w-8 sm:h-8 shrink-0"
+    />
     <span
       className={`font-display text-xl sm:text-2xl font-extrabold tracking-[-0.04em] leading-none transition-colors ${
         onDark ? 'text-[#F4F3EF]' : 'text-[#141413]'

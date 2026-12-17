@@ -90,9 +90,40 @@ export function drawTicketCanvas(order: OrderRecord, options?: TicketDrawOptions
   ctx.fillStyle = '#D4FF2A';
   ctx.fillRect(28, 28, width - 56, 8);
 
+  const iconX = 56;
+  const iconY = 57;
+  const iconSize = 36;
+  const s = iconSize / 64;
+  ctx.fillStyle = '#F4F3EF';
+  ctx.beginPath();
+  ctx.moveTo(iconX, iconY);
+  ctx.lineTo(iconX + iconSize, iconY);
+  ctx.lineTo(iconX + iconSize, iconY + 24 * s);
+  ctx.arc(iconX + iconSize, iconY + 32 * s, 8 * s, -Math.PI / 2, Math.PI / 2, true);
+  ctx.lineTo(iconX + iconSize, iconY + iconSize);
+  ctx.lineTo(iconX, iconY + iconSize);
+  ctx.lineTo(iconX, iconY + 40 * s);
+  ctx.arc(iconX, iconY + 32 * s, 8 * s, Math.PI / 2, -Math.PI / 2, true);
+  ctx.closePath();
+  ctx.fill();
+
+  const bars: [number, number, number, boolean][] = [
+    [15, 26, 12, false],
+    [20.5, 20, 24, false],
+    [26, 24, 16, false],
+    [31.5, 15, 34, false],
+    [37, 25, 14, false],
+    [42.5, 13, 38, true],
+    [48, 22, 20, false],
+  ];
+  for (const [bx, by, bh, isAccent] of bars) {
+    ctx.fillStyle = isAccent ? '#D4FF2A' : '#141413';
+    ctx.fillRect(iconX + bx * s, iconY + by * s, 3 * s, bh * s);
+  }
+
   ctx.fillStyle = '#F4F3EF';
   ctx.font = '800 30px "Archivo", "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('SymphoniaTic. Pass', 56, 86);
+  ctx.fillText('SymphoniaTic. Pass', 104, 86);
 
   ctx.fillStyle = '#D4FF2A';
   ctx.font = '700 13px "JetBrains Mono", monospace';
