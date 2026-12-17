@@ -48,6 +48,7 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
   const [isResending, setIsResending] = useState(false);
   const [isWithdrawingRefund, setIsWithdrawingRefund] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [showWithdrawConfirm, setShowWithdrawConfirm] = useState(false);
   const [cancelEmailInput, setCancelEmailInput] = useState('');
   const [actionNotice, setActionNotice] = useState<{ variant: 'info' | 'warning' | 'danger' | 'success'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -169,11 +170,23 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
 
   const handleContinuePayment = () => {
     if (!foundOrder) return;
-    openMidtransSnapPopup(foundOrder.snapToken || '', foundOrder.snapRedirectUrl, {
+    setActionNotice(null);
+    const mode = openMidtransSnapPopup(foundOrder.snapToken || '', foundOrder.snapRedirectUrl, {
       onSuccess: () => void handleSyncPayment(),
       onPending: () => void handleSyncPayment(),
       onClose: () => void handleSyncPayment(),
     });
+    if (mode === 'redirect') {
+      setActionNotice({
+        variant: 'info',
+        text: 'Halaman pembayaran Midtrans dibuka di tab baru. Setelah selesai membayar, kembali ke halaman ini dan klik "Periksa Status Pembayaran".',
+      });
+    } else if (mode === 'unavailable') {
+      setActionNotice({
+        variant: 'danger',
+        text: 'Sesi pembayaran Midtrans tidak tersedia. Muat ulang halaman atau buat pesanan baru.',
+      });
+    }
   };
 
   const handleCancelOrder = async () => {
@@ -230,6 +243,7 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     try {
       const res = await withdrawRefundAPI(foundOrder.orderCode, emailToSend);
       if (res.success) {
+        setShowWithdrawConfirm(false);
         await fetchTicketData(foundOrder.orderCode);
         setActionNotice({ variant: 'success', text: res.message || 'Pengajuan refund berhasil dibatalkan. Tiket kembali aktif.' });
       } else {
@@ -525,14 +539,35 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
               description="Selama pengajuan refund ditinjau tim kami, QR Code tiket dinonaktifkan sementara. Anda dapat membatalkan pengajuan jika berubah pikiran."
               action={
                 hasUserToken ? (
-                  <button
-                    type="button"
-                    onClick={handleWithdrawRefund}
-                    disabled={isWithdrawingRefund}
-                    className="min-h-[40px] px-4 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
-                  >
-                    {isWithdrawingRefund ? 'Memproses...' : 'Batalkan Pengajuan Refund'}
-                  </button>
+                  showWithdrawConfirm ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleWithdrawRefund}
+                        disabled={isWithdrawingRefund}
+                        className="min-h-[44px] px-4 py-2 bg-[#C81E1E] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                      >
+                        {isWithdrawingRefund ? 'Memproses...' : 'Ya, Batalkan Refund'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowWithdrawConfirm(false)}
+                        disabled={isWithdrawingRefund}
+                        className="min-h-[44px] px-4 py-2 bg-white text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none"
+                      >
+                        Kembali
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowWithdrawConfirm(true)}
+                      disabled={isWithdrawingRefund}
+                      className="min-h-[40px] px-4 py-2 bg-[#141413] text-[#D4FF2A] text-xs font-bold uppercase tracking-wider rounded-none disabled:opacity-40"
+                    >
+                      Batalkan Pengajuan Refund
+                    </button>
+                  )
                 ) : (
                   <a
                     href={`/refund?orderCode=${encodeURIComponent(foundOrder.orderCode)}`}
