@@ -64,6 +64,7 @@ docker build --build-arg PUBLIC_API_BASE_URL=http://localhost:8082/api/v1 -t sym
 | `PUBLIC_MIDTRANS_IS_PRODUCTION` | `false` | `false` memuat Midtrans Snap Sandbox; `true` memuat Snap Production di `Layout.astro` |
 | `PUBLIC_MIDTRANS_CLIENT_KEY` | *(kosong)* | Client Key Midtrans Snap untuk memuat `snap.js` |
 | `PUBLIC_ALLOW_SANDBOX_SIMULATION` | `false` | Set `true` hanya pada lingkungan uji coba yang juga mengaktifkan `ALLOW_SANDBOX_SIMULATION=true` di backend |
+| `PUBLIC_EVENT_GRACE_HOURS` | `6` | Durasi grace period (jam) setelah jam mulai konser sebelum tiket dianggap kedaluwarsa di UI (selaraskan dengan `EVENT_COMPLETION_GRACE_HOURS` di backend) |
 
 ---
 
