@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   QrCode,
@@ -44,6 +44,7 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const syncInFlightRef = useRef(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [isWithdrawingRefund, setIsWithdrawingRefund] = useState(false);
@@ -147,7 +148,8 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
   };
 
   const handleSyncPayment = async () => {
-    if (!foundOrder || isSyncing) return;
+    if (!foundOrder || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setIsSyncing(true);
     setActionNotice(null);
     try {
@@ -164,6 +166,7 @@ export const TicketDetailPage: React.FC<TicketDetailPageProps> = ({ orderCode, c
     } catch {
       setActionNotice({ variant: 'danger', text: 'Gagal terhubung ke server untuk memeriksa status.' });
     } finally {
+      syncInFlightRef.current = false;
       setIsSyncing(false);
     }
   };

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mapAdminOrderRecord } from './adminOrderMapper.ts';
+import { mapAdminOrderRecord, formatAdminOrderPaymentLabel } from './adminOrderMapper.ts';
+import { describePaymentMethod } from './paymentUtils.ts';
 
 test('mapAdminOrderRecord keeps payment, promo, and raw status fields', () => {
   const mapped = mapAdminOrderRecord({
@@ -32,4 +33,31 @@ test('mapAdminOrderRecord keeps payment, promo, and raw status fields', () => {
   assert.equal(mapped.snapToken, 'snap-1');
   assert.equal(mapped.snapRedirectUrl, 'https://snap');
   assert.equal(mapped.userId, 'usr-1');
+});
+
+test('mapAdminOrderRecord and formatAdminOrderPaymentLabel handle MIDTRANS_SNAP and FREE safely', () => {
+  const pendingSnap = mapAdminOrderRecord({
+    id: 'o-snap',
+    orderCode: 'SYM-SNAP',
+    status: 'PENDING_PAYMENT',
+    paymentMethod: 'MIDTRANS_SNAP',
+  });
+  const issuedSnap = mapAdminOrderRecord({
+    id: 'o-snap-ok',
+    orderCode: 'SYM-SNAP2',
+    status: 'ISSUED',
+    paymentMethod: 'MIDTRANS_SNAP',
+  });
+  const freeOrder = mapAdminOrderRecord({
+    id: 'o-free',
+    orderCode: 'SYM-FREE',
+    status: 'ISSUED',
+    paymentMethod: 'FREE',
+    totalPrice: 0,
+  });
+
+  assert.equal(formatAdminOrderPaymentLabel(pendingSnap), describePaymentMethod('MIDTRANS_SNAP', 'PENDING_PAYMENT'));
+  assert.equal(formatAdminOrderPaymentLabel(pendingSnap), 'Dipilih di jendela Midtrans');
+  assert.equal(formatAdminOrderPaymentLabel(issuedSnap), 'Midtrans');
+  assert.equal(formatAdminOrderPaymentLabel(freeOrder), 'Gratis (Promo)');
 });

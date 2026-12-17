@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, Download, CheckCircle2, Lock, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AdminRole, OrderRecord } from '../landing/data';
-import { formatIDR, formatPaymentMethodLabel, maskPaymentAccount } from '../landing/data';
+import { formatIDR, describePaymentMethod, maskPaymentAccount } from '../landing/data';
 import { getAllowedAdminOrderStatusOptions, isPendingPaymentStatus } from '@/lib/paymentUtils';
 import { StatusBadge } from './ui';
 import { Card, CardContent } from '@/components/ui/card';
@@ -193,7 +193,7 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                         <TableCell className="font-mono text-xs font-semibold tabular-nums">
                           <span className="block">{formatIDR(ord.totalPrice)}</span>
                           <span className="block text-[11px] font-sans font-normal text-muted-foreground mt-0.5">
-                            {formatPaymentMethodLabel(ord.paymentMethod)}
+                            {describePaymentMethod(ord.paymentMethod, ord.status)}
                             {ord.paymentAccount ? ` · ${maskPaymentAccount(ord.paymentAccount)}` : ''}
                           </span>
                           {(ord.midtransTransactionId || ord.paymentStatus || (isPendingPaymentStatus(ord.status) && ord.paymentExpiredAt)) && (
@@ -353,7 +353,7 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({
                           {formatIDR(ord.totalPrice)}
                         </span>
                         <span className="text-[11px] text-muted-foreground block">
-                          {formatPaymentMethodLabel(ord.paymentMethod)}
+                          {describePaymentMethod(ord.paymentMethod, ord.status)}
                         </span>
                       </div>
                     </div>

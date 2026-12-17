@@ -1,4 +1,9 @@
 import type { OrderRecord } from '../components/landing/data.ts';
+import { describePaymentMethod } from './paymentUtils.ts';
+
+export function formatAdminOrderPaymentLabel(order: Pick<OrderRecord, 'paymentMethod' | 'status'>): string {
+  return describePaymentMethod(order.paymentMethod, order.status);
+}
 
 export function mapAdminOrderRecord(o: Record<string, any>): OrderRecord {
   return {
