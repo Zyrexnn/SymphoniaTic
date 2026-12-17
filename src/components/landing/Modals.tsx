@@ -47,7 +47,7 @@ import {
   maskPaymentAccount,
 } from './data';
 import type { EventItem, TicketCategory, OrderRecord, SeatItem, ValidatePromoResult, PromotionItem, PaymentMethodCode } from './data';
-import { openMidtransSnapPopup, hideMidtransSnapPopup, isMidtransSandboxMode } from '@/lib/midtrans';
+import { openMidtransSnapPopup, hideMidtransSnapPopup, canUseSandboxSimulation } from '@/lib/midtrans';
 import { isPendingPaymentStatus, isExpiredOrCancelledStatus } from '@/lib/paymentUtils';
 import { useAuth } from '@/context/AuthContext';
 import { resolveOrderTickets, downloadOrderPNG, downloadOrderPDF } from '@/lib/ticketCanvas';
@@ -110,6 +110,8 @@ export const BookingModal: React.FC<BookingProps> = ({
   const [isSyncingPayment, setIsSyncingPayment] = useState(false);
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [confirmCheckoutOpen, setConfirmCheckoutOpen] = useState(false);
+  const [issuedPreviewOrder, setIssuedPreviewOrder] = useState<OrderRecord | null>(null);
   const [hasAutoSyncedTimeout, setHasAutoSyncedTimeout] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paymentInfoMessage, setPaymentInfoMessage] = useState<string | null>(null);
@@ -364,6 +366,7 @@ export const BookingModal: React.FC<BookingProps> = ({
     PAYMENT_METHODS.find((m) => m.code === selectedPaymentMethod) || PAYMENT_METHODS[0];
 
   const finalizeIssuedOrder = (issuedOrder: OrderRecord) => {
+    hideMidtransSnapPopup();
     if (user && isEWalletPaymentMethod(issuedOrder.paymentMethod) && issuedOrder.paymentAccount) {
       updateUser({
         ...user,
@@ -373,11 +376,17 @@ export const BookingModal: React.FC<BookingProps> = ({
       });
     }
     clearPendingBookingDraft();
-    onSubmit({
+    setConfirmCheckoutOpen(false);
+    setIssuedPreviewOrder({
       ...issuedOrder,
       openGate: issuedOrder.openGate || event.openGate,
       eventTime: issuedOrder.eventTime || event.time,
     });
+  };
+
+  const handleOpenIssuedTicket = () => {
+    if (!issuedPreviewOrder) return;
+    onSubmit(issuedPreviewOrder);
   };
 
   const handleSyncPendingPayment = async (targetOrder?: OrderRecord | null) => {
@@ -514,7 +523,7 @@ export const BookingModal: React.FC<BookingProps> = ({
     }
   };
 
-  const handleProceedToPayment = async (e: React.FormEvent) => {
+  const handleProceedToPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMessage(null);
@@ -547,6 +556,13 @@ export const BookingModal: React.FC<BookingProps> = ({
       return;
     }
 
+    setConfirmCheckoutOpen(true);
+  };
+
+  const executeCreateOrder = async () => {
+    if (isSubmitting) return;
+    setErrorMessage(null);
+    setPaymentInfoMessage(null);
     setIsSubmitting(true);
     try {
       const resolvedAttendees =
@@ -570,6 +586,7 @@ export const BookingModal: React.FC<BookingProps> = ({
       if (res.success && res.data) {
         const createdOrder: OrderRecord = res.data;
         clearPendingBookingDraft();
+        setConfirmCheckoutOpen(false);
 
         if (String(createdOrder.status || '').toUpperCase() === 'ISSUED') {
           finalizeIssuedOrder(createdOrder);
@@ -589,10 +606,12 @@ export const BookingModal: React.FC<BookingProps> = ({
         setPaymentStep('payment');
         launchMidtransSnap(createdOrder);
       } else {
+        setConfirmCheckoutOpen(false);
         setErrorMessage(res.message || 'Gagal memproses pesanan tiket.');
         loadEventSeats();
       }
     } catch {
+      setConfirmCheckoutOpen(false);
       setErrorMessage('Gagal terhubung ke server backend.');
     } finally {
       setIsSubmitting(false);
@@ -628,16 +647,27 @@ export const BookingModal: React.FC<BookingProps> = ({
     <FullscreenWorkspace
       isOpen={true}
       onClose={() => {
+        if (confirmCheckoutOpen) {
+          if (!isSubmitting) setConfirmCheckoutOpen(false);
+          return;
+        }
+        hideMidtransSnapPopup();
         onClose();
       }}
       theme="light"
-      eyebrow={paymentStep === 'payment' ? 'Pembayaran Midtrans Snap' : 'Reservasi Tiket Resmi'}
+      eyebrow={
+        issuedPreviewOrder
+          ? 'Konfirmasi Pembayaran'
+          : paymentStep === 'payment'
+          ? 'Pembayaran Midtrans Snap'
+          : 'Reservasi Tiket Resmi'
+      }
       title={event.title}
       subtitle={`${event.artist} · ${event.venue}`}
       maxWidthClass="max-w-6xl"
-      backLabel={paymentStep === 'payment' ? 'Tutup' : 'Kembali'}
+      backLabel={issuedPreviewOrder || paymentStep === 'payment' ? 'Tutup' : 'Kembali'}
       footer={
-        !event.isClosed ? (
+        !event.isClosed && !issuedPreviewOrder ? (
           <div className="lg:hidden flex items-center justify-between gap-4">
             <div className="min-w-0">
               <span className="text-xs text-[#52514D] block truncate">
@@ -709,6 +739,55 @@ export const BookingModal: React.FC<BookingProps> = ({
             className="w-full min-h-[46px] py-3 text-xs font-bold uppercase tracking-wider text-[#141413] bg-[#F4F3EF] hover:bg-[#EAE8E1] border border-[#141413] rounded-none transition-colors"
           >
             Kembali ke Halaman Konser
+          </button>
+        </div>
+      ) : issuedPreviewOrder ? (
+        <div className="max-w-xl mx-auto rounded-none border border-[#141413] bg-white p-6 sm:p-8 space-y-6">
+          <div
+            role="status"
+            className="p-4 border border-[#156E3F] bg-[#156E3F]/10 text-[#141413] text-sm rounded-none leading-relaxed flex items-start gap-3"
+          >
+            <CheckCircle2 className="w-5 h-5 text-[#156E3F] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-bold text-base text-[#156E3F] mb-1 m-0">Pembayaran Terkonfirmasi</p>
+              <p className="m-0 text-[#52514D]">
+                E-Ticket resmi untuk pesanan <strong className="font-mono text-[#141413]">{issuedPreviewOrder.orderCode}</strong> telah diterbitkan dan dikirimkan ke <strong className="text-[#141413]">{issuedPreviewOrder.userEmail}</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-b border-[#DFDDD6] py-4 space-y-2.5 text-sm">
+            <div className="flex justify-between gap-3">
+              <span className="text-[#52514D]">Pertunjukan</span>
+              <span className="font-bold text-[#141413] text-right">{issuedPreviewOrder.eventTitle}</span>
+            </div>
+            <div className="flex justify-between gap-3">
+              <span className="text-[#52514D]">Kategori &amp; Jumlah</span>
+              <span className="font-mono text-[#141413] text-right">
+                {issuedPreviewOrder.categoryName} ({issuedPreviewOrder.quantity}x)
+              </span>
+            </div>
+            {issuedPreviewOrder.seatNumbers && (
+              <div className="flex justify-between gap-3">
+                <span className="text-[#52514D]">Nomor Kursi</span>
+                <span className="font-mono font-bold text-[#141413] text-right">{issuedPreviewOrder.seatNumbers}</span>
+              </div>
+            )}
+            <div className="flex justify-between gap-3">
+              <span className="text-[#52514D]">Total Dibayar</span>
+              <span className="font-mono font-extrabold text-[#141413] tabular-nums">
+                {formatIDR(issuedPreviewOrder.totalPrice)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenIssuedTicket}
+            className="w-full min-h-[48px] bg-[#D4FF2A] hover:bg-[#C2EE1A] text-[#141413] border border-[#141413] font-bold uppercase tracking-wider py-3 px-6 text-xs rounded-none inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] focus-visible:ring-offset-2"
+          >
+            <span>Lihat E-Ticket Saya</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       ) : paymentStep === 'payment' && pendingOrder ? (
@@ -942,7 +1021,7 @@ export const BookingModal: React.FC<BookingProps> = ({
                   </div>
                 )}
 
-                {isMidtransSandboxMode() && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
+                {canUseSandboxSimulation() && String(pendingOrder.status).toUpperCase() === 'PENDING_PAYMENT' && (
                   <div className="p-4 bg-[#F4F3EF] border border-dashed border-[#141413] space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#141413]">
@@ -1703,13 +1782,116 @@ export const BookingModal: React.FC<BookingProps> = ({
                   disabled={!canSubmit}
                   className="w-full min-h-[48px] rounded-none bg-[#D4FF2A] text-[#141413] border border-[#141413] font-bold uppercase tracking-wider hover:bg-[#C2EE1A] disabled:opacity-40 transition-colors py-3 px-6 text-xs flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141413] focus-visible:ring-offset-2 focus-visible:ring-offset-white"
                 >
-                  <span>Lanjut ke Pembayaran</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <span>Menyiapkan Pesanan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Lanjut ke Pembayaran</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </>
+                  )}
                 </button>
               </div>
             </div>
           </aside>
         </form>
+      )}
+
+      {confirmCheckoutOpen && paymentStep === 'form' && !issuedPreviewOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="checkout-confirm-title"
+          onClick={() => {
+            if (!isSubmitting) setConfirmCheckoutOpen(false);
+          }}
+          className="fixed inset-0 z-[60] bg-[#141413]/70 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-none border border-[#141413] bg-white p-5 sm:p-6 space-y-5 my-auto"
+          >
+            <div className="space-y-1">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#52514D] block">
+                Konfirmasi Pemesanan
+              </span>
+              <h3
+                id="checkout-confirm-title"
+                className="font-display text-xl sm:text-2xl font-extrabold tracking-[-0.03em] text-[#141413] m-0"
+              >
+                Periksa Ringkasan Sebelum Bayar
+              </h3>
+              <p className="text-xs text-[#52514D] m-0 leading-relaxed">
+                Pastikan data pemesan, nomor kursi, dan metode pembayaran sudah sesuai. Kursi akan ditahan sementara setelah pesanan dibuat.
+              </p>
+            </div>
+
+            <div className="border-t border-b border-[#DFDDD6] py-4 space-y-2.5 text-sm">
+              <div className="flex justify-between gap-3">
+                <span className="text-[#52514D] shrink-0">Pertunjukan</span>
+                <span className="font-bold text-[#141413] text-right min-w-0 break-words">{event.title}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-[#52514D] shrink-0">Pemesan</span>
+                <span className="font-semibold text-[#141413] text-right min-w-0 truncate">{userName.trim()}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-[#52514D] shrink-0">Kategori &amp; Jumlah</span>
+                <span className="font-mono text-[#141413] text-right min-w-0 break-words">
+                  {selectedCat.name} ({quantity}x)
+                </span>
+              </div>
+              {selectedSeats.length > 0 && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-[#52514D] shrink-0">Nomor Kursi</span>
+                  <span className="font-mono font-bold text-[#141413] text-right min-w-0 break-words">{selectedSeats.join(', ')}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-3">
+                <span className="text-[#52514D] shrink-0">Metode Bayar</span>
+                <span className="font-bold text-[#141413] text-right min-w-0 break-words">{selectedPaymentOption.label}</span>
+              </div>
+              <div className="flex justify-between gap-3 pt-2 border-t border-[#DFDDD6]">
+                <span className="font-bold text-[#141413]">Total Pembayaran</span>
+                <span className="font-display text-lg sm:text-xl font-extrabold text-[#141413] tabular-nums">
+                  {formatIDR(totalPrice)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-3">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setConfirmCheckoutOpen(false)}
+                className="sm:w-1/2 min-h-[46px] px-4 py-3 bg-[#F4F3EF] hover:bg-[#EAE8E1] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none transition-colors disabled:opacity-40"
+              >
+                Periksa Kembali
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={executeCreateOrder}
+                className="sm:w-1/2 min-h-[46px] px-4 py-3 bg-[#D4FF2A] hover:bg-[#C2EE1A] text-[#141413] border border-[#141413] text-xs font-bold uppercase tracking-wider rounded-none inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Menyiapkan Pesanan...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Ya, Buat Pesanan &amp; Bayar</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </FullscreenWorkspace>
   );
@@ -1966,6 +2148,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   const [localOrders, setLocalOrders] = useState<OrderRecord[]>(orders);
   const [syncingCode, setSyncingCode] = useState<string | null>(null);
   const [confirmCancelCode, setConfirmCancelCode] = useState<string | null>(null);
+  const [confirmSandboxCode, setConfirmSandboxCode] = useState<string | null>(null);
   const [cancelEmailInput, setCancelEmailInput] = useState('');
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
@@ -2001,7 +2184,8 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
   };
 
   const handleContinueDrawerPayment = (target: OrderRecord) => {
-    openMidtransSnapPopup(target.snapToken || '', target.snapRedirectUrl, {
+    setSyncNotice(null);
+    const mode = openMidtransSnapPopup(target.snapToken || '', target.snapRedirectUrl, {
       onSuccess: () => {
         void handleSyncDrawerOrder(target);
       },
@@ -2012,12 +2196,20 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
         void handleSyncDrawerOrder(target);
       },
     });
+    if (mode === 'redirect') {
+      setSyncNotice(
+        'Halaman pembayaran Midtrans dibuka di tab baru. Setelah selesai membayar, kembali ke sini dan klik "Cek" atau "Periksa Status Pembayaran".'
+      );
+    } else if (mode === 'unavailable') {
+      setSyncNotice('Sesi pembayaran Midtrans tidak tersedia. Muat ulang halaman atau buat pesanan baru.');
+    }
   };
 
   const handleSandboxSimulateDrawerOrder = async (target: OrderRecord) => {
     if (syncingCode) return;
     setSyncingCode(target.orderCode);
     setSyncNotice(null);
+    setConfirmSandboxCode(null);
     hideMidtransSnapPopup();
     try {
       const res = await simulateSandboxPaymentAPI(target.orderCode, 'settlement');
@@ -2044,6 +2236,7 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
     if (syncingCode) return;
     setSyncingCode(target.orderCode);
     setSyncNotice(null);
+    setConfirmSandboxCode(null);
     hideMidtransSnapPopup();
     try {
       const res = await cancelOrderAPI(target.orderCode, customEmail || target.userEmail);
@@ -2240,15 +2433,43 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                             Batalkan Pesanan
                           </button>
                         )}
-                        {isMidtransSandboxMode() && (
-                          <button
-                            type="button"
-                            onClick={() => handleSandboxSimulateDrawerOrder(foundOrder)}
-                            disabled={syncingCode === foundOrder.orderCode}
-                            className="w-full min-h-[40px] rounded-none bg-[#156E3F] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider hover:bg-[#115832] disabled:opacity-40"
-                          >
-                            Simulasi Lunas (Sandbox)
-                          </button>
+                        {canUseSandboxSimulation() && (
+                          confirmSandboxCode === `search:${foundOrder.orderCode}` ? (
+                            <div className="p-3 bg-[#156E3F]/5 border border-[#156E3F] space-y-2">
+                              <p className="text-[11px] text-[#141413] m-0">
+                                Simulasikan pelunasan sandbox untuk pesanan <strong className="font-mono">{foundOrder.orderCode}</strong>?
+                              </p>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSandboxSimulateDrawerOrder(foundOrder)}
+                                  disabled={syncingCode === foundOrder.orderCode}
+                                  className="flex-1 min-h-[44px] rounded-none bg-[#156E3F] text-white text-[11px] font-bold uppercase tracking-wider"
+                                >
+                                  Ya, Simulasikan Lunas
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmSandboxCode(null)}
+                                  className="flex-1 min-h-[44px] rounded-none bg-white text-[#141413] border border-[#141413] text-[11px] font-bold uppercase tracking-wider"
+                                >
+                                  Kembali
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmCancelCode(null);
+                                setConfirmSandboxCode(`search:${foundOrder.orderCode}`);
+                              }}
+                              disabled={syncingCode === foundOrder.orderCode}
+                              className="w-full min-h-[44px] rounded-none bg-[#156E3F] text-white border border-[#141413] text-xs font-bold uppercase tracking-wider hover:bg-[#115832] disabled:opacity-40"
+                            >
+                              Simulasi Lunas (Sandbox)
+                            </button>
+                          )
                         )}
                       </div>
                     ) : inactive ? (
@@ -2359,10 +2580,13 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                             >
                               Batal
                             </button>
-                            {isMidtransSandboxMode() && (
+                            {canUseSandboxSimulation() && (
                               <button
                                 type="button"
-                                onClick={() => handleSandboxSimulateDrawerOrder(ord)}
+                                onClick={() => {
+                                  setConfirmCancelCode(null);
+                                  setConfirmSandboxCode(ord.orderCode);
+                                }}
                                 disabled={syncingCode === ord.orderCode}
                                 className="min-h-[38px] px-2.5 rounded-none bg-[#156E3F] text-white border border-[#141413] hover:bg-[#115832] text-xs font-bold transition-colors disabled:opacity-40"
                               >
@@ -2383,6 +2607,30 @@ export const OrdersDrawer: React.FC<OrdersProps> = ({ orders, onClose, onShowTic
                           </button>
                         )}
                       </div>
+                      {pending && confirmSandboxCode === ord.orderCode && (
+                        <div className="mt-3 p-3 bg-[#156E3F]/5 border border-[#156E3F] space-y-2">
+                          <p className="text-[11px] text-[#141413] m-0">
+                            Simulasikan pelunasan sandbox untuk pesanan <strong className="font-mono">{ord.orderCode}</strong>?
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSandboxSimulateDrawerOrder(ord)}
+                              disabled={syncingCode === ord.orderCode}
+                              className="flex-1 min-h-[44px] rounded-none bg-[#156E3F] text-white text-[11px] font-bold uppercase tracking-wider"
+                            >
+                              Ya, Simulasikan Lunas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmSandboxCode(null)}
+                              className="flex-1 min-h-[44px] rounded-none bg-white text-[#141413] border border-[#141413] text-[11px] font-bold uppercase tracking-wider"
+                            >
+                              Kembali
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {pending && confirmCancelCode === `list:${ord.orderCode}` && (
                         <div className="mt-3 p-3 bg-[#C81E1E]/5 border border-[#C81E1E] space-y-2">
                           <p className="text-[11px] text-[#141413] m-0">
