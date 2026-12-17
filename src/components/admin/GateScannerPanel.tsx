@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { Html5Qrcode as Html5QrcodeType } from 'html5-qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
   Camera,
   CheckCircle2,
@@ -66,7 +66,7 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
   const [isAttendanceLoading, setIsAttendanceLoading] = useState(false);
   const [bypassOpenGate, setBypassOpenGate] = useState(false);
 
-  const html5QrCodeRef = useRef<Html5QrcodeType | null>(null);
+  const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bypassOpenGateRef = useRef(false);
   const soundEnabledRef = useRef(true);
@@ -131,27 +131,6 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
   };
 
   useEffect(() => {
-    const initCameras = async () => {
-      try {
-        const { Html5Qrcode } = await import('html5-qrcode');
-        const devices = await Html5Qrcode.getCameras();
-        if (devices && devices.length > 0) {
-          setCameras(devices);
-          const backCam = devices.find(
-            (d) =>
-              d.label.toLowerCase().includes('back') ||
-              d.label.toLowerCase().includes('rear') ||
-              d.label.toLowerCase().includes('environment') ||
-              d.label.toLowerCase().includes('kamera belakang')
-          );
-          setSelectedCameraId(backCam ? backCam.id : devices[0].id);
-        }
-      } catch (err) {
-        console.warn('Camera enumeration warning:', err);
-      }
-    };
-    initCameras();
-
     return () => {
       stopScanner();
     };
@@ -252,13 +231,45 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
 
+  const formatCameraError = (err: unknown): string => {
+    const errObj = err as { name?: string; message?: string } | null;
+    const name = errObj?.name || '';
+    const msg = (errObj?.message || '').toLowerCase();
+
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || msg.includes('permission')) {
+      return 'Izin kamera diblokir/ditolak browser. Klik ikon gembok atau kamera di sebelah URL address bar untuk mengizinkan akses kamera, lalu klik Aktifkan Kamera lagi.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || msg.includes('not found')) {
+      return 'Kamera tidak ditemukan pada perangkat ini. Gunakan tombol "Unggah Foto QR" atau input kode manual di bawah.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Kamera sedang digunakan oleh aplikasi/tab lain. Tutup aplikasi lain yang memakai kamera lalu coba lagi.';
+    }
+    return `Gagal mengakses kamera (${name || 'Error'}${errObj?.message ? `: ${errObj.message}` : ''}). Pastikan izin kamera aktif atau gunakan tombol "Unggah Foto QR".`;
+  };
+
   const startScanner = async (camId?: string) => {
     setCameraError('');
 
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
+    if (typeof window !== 'undefined' && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)) {
       setCameraError(
-        'Akses kamera langsung diblokir browser karena halaman dibuka melalui HTTP non-localhost. Gunakan tombol "Unggah Foto QR" atau input manual.'
+        'Akses kamera langsung diblokir browser karena halaman tidak berjalan di konteks aman (gunakan localhost atau HTTPS). Anda tetap bisa memakai tombol "Unggah Foto QR" atau input manual.'
       );
+      setIsScanning(false);
+      return;
+    }
+
+    try {
+      // Request permission synchronously inside user click gesture so the browser prompt appears reliably.
+      const probeStream = await navigator.mediaDevices.getUserMedia({
+        video: camId ? { deviceId: { exact: camId } } : true,
+      });
+      probeStream.getTracks().forEach((track) => track.stop());
+      // Allow v4l2/OS camera driver a brief moment to release the device before html5-qrcode opens it.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    } catch (permErr) {
+      console.error('Camera permission/access error:', permErr);
+      setCameraError(formatCameraError(permErr));
       setIsScanning(false);
       return;
     }
@@ -267,54 +278,50 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
     await waitForNextFrame();
 
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
-
       if (html5QrCodeRef.current) {
         try {
           await html5QrCodeRef.current.stop();
         } catch {}
       }
 
+      let resolvedCamId = camId || selectedCameraId;
+      if (!resolvedCamId || cameras.length === 0) {
+        const devices = await Html5Qrcode.getCameras().catch(() => []);
+        if (devices.length > 0) {
+          setCameras(devices);
+          if (!resolvedCamId) {
+            const backCam = devices.find(
+              (d) =>
+                d.label.toLowerCase().includes('back') ||
+                d.label.toLowerCase().includes('rear') ||
+                d.label.toLowerCase().includes('environment') ||
+                d.label.toLowerCase().includes('kamera belakang')
+            );
+            resolvedCamId = backCam ? backCam.id : devices[0].id;
+            setSelectedCameraId(resolvedCamId);
+          }
+        }
+      }
+
       const html5QrCode = new Html5Qrcode(scannerContainerId);
       html5QrCodeRef.current = html5QrCode;
 
-      const cameraConfig = camId || selectedCameraId || { facingMode: 'environment' };
+      const cameraConfig = resolvedCamId || { facingMode: 'user' };
 
       await html5QrCode.start(
         cameraConfig,
         {
           fps: 15,
           qrbox: { width: 250, height: 250 },
-          aspectRatio: 1.0,
         },
         (decodedText) => {
           handleVerifyCode(decodedText);
         },
         () => {}
       );
-
-      if (cameras.length === 0) {
-        const devices = await Html5Qrcode.getCameras().catch(() => []);
-        if (devices.length > 0) setCameras(devices);
-      }
     } catch (err) {
       console.error('Failed to start scanner:', err);
-      try {
-        if (html5QrCodeRef.current) {
-          await html5QrCodeRef.current.start(
-            { facingMode: 'user' },
-            { fps: 15, qrbox: { width: 250, height: 250 } },
-            (decodedText) => handleVerifyCode(decodedText),
-            () => {}
-          );
-          return;
-        }
-      } catch (fallbackErr) {
-        console.error('Fallback camera failed:', fallbackErr);
-      }
-      setCameraError(
-        'Gagal mengakses kamera. Pastikan izin kamera aktif atau gunakan tombol "Unggah Foto QR".'
-      );
+      setCameraError(formatCameraError(err));
       setIsScanning(false);
     }
   };
@@ -327,9 +334,8 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
     setCameraError('');
     setIsProcessing(true);
     isProcessingRef.current = true;
-    let fileScanner: Html5QrcodeType | null = null;
+    let fileScanner: Html5Qrcode | null = null;
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
       fileScanner = new Html5Qrcode(fileScannerContainerId);
       const decodedText = await fileScanner.scanFile(file, false);
       fileScanner.clear();
@@ -566,7 +572,7 @@ export const GateScannerPanel: React.FC<GateScannerPanelProps> = ({
             <div className="w-full max-w-[400px] aspect-square bg-background border border-border rounded-none overflow-hidden flex items-center justify-center relative">
               <div
                 id={scannerContainerId}
-                className={`w-full h-full flex items-center justify-center ${
+                className={`w-full h-full ${
                   isScanning ? 'opacity-100' : 'opacity-0 pointer-events-none'
                 }`}
               />
