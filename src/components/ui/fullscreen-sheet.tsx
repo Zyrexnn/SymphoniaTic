@@ -30,6 +30,8 @@ export const FullscreenWorkspace: React.FC<FullscreenWorkspaceProps> = ({
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const titleId = React.useId();
   const isLightFixed = theme === 'light';
 
@@ -43,21 +45,22 @@ export const FullscreenWorkspace: React.FC<FullscreenWorkspaceProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    requestAnimationFrame(() => {
+    const rafId = requestAnimationFrame(() => {
       containerRef.current?.focus();
     });
 
     return () => {
+      cancelAnimationFrame(rafId);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
       previousFocused?.focus?.();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -198,6 +201,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
   const titleId = React.useId();
   const descId = React.useId();
   const isLightFixed = theme === 'light';
@@ -205,11 +210,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape') onCancelRef.current();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onCancel]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
