@@ -1,9 +1,15 @@
-import React, { useState, useId, useEffect } from 'react';
+import React, { useState, useId, useEffect, useRef } from 'react';
 import {
   AlertCircle, CheckCircle2, Search, Clock, XCircle, ArrowRight, Info,
   KeyRound, CreditCard, User, RefreshCw, ShieldCheck,
 } from 'lucide-react';
-import { formatIDR, maskPaymentAccount } from '../landing/data';
+import { formatIDR, describePaymentMethod, maskPaymentAccount } from '../landing/data';
+import {
+  resolveRefundDestination,
+  validateRefundAccount,
+  normalizeAccountNumber,
+} from '@/lib/refundDestination';
+import type { RefundMode, RefundDestinationPlan } from '@/lib/refundDestination';
 import { Header } from '../landing/Navbar';
 import { Footer } from '../landing/Footer';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
@@ -17,6 +23,7 @@ const BANK_PRESETS = [
   { code: 'GOPAY', name: 'GoPay' },
   { code: 'OVO', name: 'OVO' },
   { code: 'DANA', name: 'DANA' },
+  { code: 'SHOPEEPAY', name: 'ShopeePay' },
 ];
 
 const RefundPageContent: React.FC = () => {
@@ -30,11 +37,14 @@ const RefundPageContent: React.FC = () => {
   const [orderCode, setOrderCode] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [bankName, setBankName] = useState('Bank BCA');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [accountHolder, setAccountHolder] = useState('');
+  const [mode, setMode] = useState<RefundMode>('other');
+  const [destinationPlan, setDestinationPlan] = useState<RefundDestinationPlan | null>(null);
+  const [originalAccount, setOriginalAccount] = useState('');
+  const [originalHolder, setOriginalHolder] = useState('');
+  const [otherBankName, setOtherBankName] = useState('Bank BCA');
+  const [otherAccount, setOtherAccount] = useState('');
+  const [otherHolder, setOtherHolder] = useState('');
   const [reason, setReason] = useState('');
-  const [useOriginalPaymentMethod, setUseOriginalPaymentMethod] = useState(false);
   const [paymentHint, setPaymentHint] = useState<{
     paymentMethod?: string;
     paymentMethodLabel?: string;
@@ -43,6 +53,7 @@ const RefundPageContent: React.FC = () => {
     defaultBankName?: string;
     canAutoFillFromPayment?: boolean;
   } | null>(null);
+  const accountInputRef = useRef<HTMLInputElement | null>(null);
 
   const [lookupCode, setLookupCode] = useState('');
   const [lookupEmail, setLookupEmail] = useState('');
@@ -69,8 +80,9 @@ const RefundPageContent: React.FC = () => {
     }
   }, [user]);
 
-  const handleRequestOTP = async (e?: React.FormEvent) => {
+  const handleRequestOTP = async (e?: React.FormEvent, opts?: { preserveForm?: boolean }) => {
     e?.preventDefault();
+    if (loading) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
@@ -102,19 +114,26 @@ const RefundPageContent: React.FC = () => {
         canAutoFillFromPayment: canAutoFill,
       });
 
-      if (canAutoFill) {
-        setUseOriginalPaymentMethod(true);
-        setBankName(hint.paymentMethodLabel || hint.defaultBankName || 'GoPay');
-        setAccountNumber(String(hint.paymentAccount || ''));
-        setAccountHolder(String(hint.paymentAccountHolder || ''));
-      } else {
-        setUseOriginalPaymentMethod(false);
-        if (hint.defaultBankName) {
-          setBankName(String(hint.defaultBankName));
-        }
-        if (hint.paymentAccountHolder && !accountHolder) {
-          setAccountHolder(String(hint.paymentAccountHolder));
-        }
+      if (!opts?.preserveForm) {
+        const plan = resolveRefundDestination({
+          paymentMethod: hint.paymentMethod,
+          paymentAccount: hint.paymentAccount,
+          paymentAccountHolder: hint.paymentAccountHolder,
+          saved: user
+            ? {
+                bank: user.defaultRefundBank,
+                account: user.defaultRefundAccount,
+                holder: user.defaultRefundHolder,
+              }
+            : undefined,
+        });
+        setDestinationPlan(plan);
+        setMode(plan.initialMode);
+        setOriginalAccount(plan.original.accountNumber);
+        setOriginalHolder(plan.original.accountHolder);
+        setOtherBankName(plan.other.bankName || 'Bank BCA');
+        setOtherAccount(plan.other.accountNumber);
+        setOtherHolder(plan.other.accountHolder);
       }
 
       setSuccessMsg(`Kode OTP telah dikirimkan ke email ${userEmail}. Silakan periksa inbox atau folder spam email Anda.`);
@@ -126,27 +145,91 @@ const RefundPageContent: React.FC = () => {
     }
   };
 
+  const switchRefundMode = (nextMode: RefundMode) => {
+    setMode(nextMode);
+    setErrorMsg(null);
+    if (
+      nextMode === 'other' ||
+      (nextMode === 'original' && destinationPlan?.original.accountSource === 'none')
+    ) {
+      window.requestAnimationFrame(() => {
+        accountInputRef.current?.focus();
+      });
+    }
+  };
+
   const handleSubmitRefund = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+
+    const isUsingOriginal = Boolean(destinationPlan?.original.available && mode === 'original');
+    const needsTypedOriginalAccount =
+      isUsingOriginal && destinationPlan?.original.accountSource === 'none';
+
+    if (isUsingOriginal) {
+      if (needsTypedOriginalAccount || destinationPlan?.original.accountSource === 'saved') {
+        const accountErr = validateRefundAccount(originalAccount, 'ewallet');
+        if (accountErr) {
+          setErrorMsg(accountErr);
+          accountInputRef.current?.focus();
+          return;
+        }
+        if (!originalHolder.trim()) {
+          setErrorMsg('Nama pemilik akun e-wallet wajib diisi.');
+          return;
+        }
+      }
+    } else {
+      if (!otherBankName.trim()) {
+        setErrorMsg('Nama bank atau e-wallet tujuan wajib diisi.');
+        return;
+      }
+      const accountErr = validateRefundAccount(otherAccount, 'bank');
+      if (accountErr) {
+        setErrorMsg(accountErr);
+        accountInputRef.current?.focus();
+        return;
+      }
+      if (!otherHolder.trim()) {
+        setErrorMsg('Nama pemilik rekening wajib diisi.');
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
       const { getApiBaseUrl } = await import('../landing/data');
+      const payload = isUsingOriginal
+        ? {
+            orderCode: orderCode.trim().toUpperCase(),
+            userEmail: userEmail.trim(),
+            otpCode: otpCode.trim(),
+            accountNumber:
+              destinationPlan?.original.accountSource === 'order'
+                ? ''
+                : normalizeAccountNumber(originalAccount),
+            accountHolder: originalHolder.trim(),
+            reason: reason.trim(),
+            useOriginalPaymentMethod: true,
+          }
+        : {
+            orderCode: orderCode.trim().toUpperCase(),
+            userEmail: userEmail.trim(),
+            otpCode: otpCode.trim(),
+            bankName: otherBankName.trim(),
+            accountNumber: normalizeAccountNumber(otherAccount),
+            accountHolder: otherHolder.trim(),
+            reason: reason.trim(),
+            useOriginalPaymentMethod: false,
+          };
+
       const res = await fetch(`${getApiBaseUrl()}/refunds/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderCode: orderCode.trim().toUpperCase(),
-          userEmail: userEmail.trim(),
-          otpCode: otpCode.trim(),
-          bankName: useOriginalPaymentMethod ? '' : bankName,
-          accountNumber: useOriginalPaymentMethod ? '' : accountNumber.trim(),
-          accountHolder: useOriginalPaymentMethod ? '' : accountHolder.trim(),
-          reason: reason.trim(),
-          useOriginalPaymentMethod,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -156,9 +239,9 @@ const RefundPageContent: React.FC = () => {
 
       setSubmittedData({
         orderCode: orderCode.trim().toUpperCase(),
-        bankName: data.data?.bankName || bankName,
-        accountNumber: data.data?.accountNumber || accountNumber,
-        accountHolder: data.data?.accountHolder || accountHolder,
+        bankName: data.data?.bankName || (isUsingOriginal ? destinationPlan?.original.bankName : otherBankName),
+        accountNumber: data.data?.accountNumber || (isUsingOriginal ? normalizeAccountNumber(originalAccount) : normalizeAccountNumber(otherAccount)),
+        accountHolder: data.data?.accountHolder || (isUsingOriginal ? originalHolder : otherHolder),
         amount: data.data?.refundAmount || 0,
         refundId: data.data?.id || '',
       });
@@ -355,68 +438,142 @@ const RefundPageContent: React.FC = () => {
                         <span>Kode OTP berlaku 10 menit.</span>
                         <button
                           type="button"
-                          onClick={() => handleRequestOTP()}
-                          className="min-h-[36px] text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0 text-left sm:text-right font-bold"
+                          disabled={loading}
+                          onClick={() => handleRequestOTP(undefined, { preserveForm: true })}
+                          className="min-h-[44px] text-[#141413] underline hover:opacity-80 disabled:opacity-40 bg-transparent border-none p-0 text-left sm:text-right font-bold"
                         >
                           Kirim Ulang OTP
                         </button>
                       </div>
                     </div>
 
-                    {paymentHint?.canAutoFillFromPayment && useOriginalPaymentMethod ? (
-                      <div className="p-4 sm:p-5 bg-[#F4F3EF] border border-[#141413] rounded-none space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#156E3F]">
-                            Tujuan Refund Otomatis (Sesuai Pembayaran Awal)
-                          </span>
-                          <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-[#D4FF2A] text-[#141413] border border-[#141413]">
-                            Terisi Otomatis
-                          </span>
+                    {destinationPlan?.original.available && mode === 'original' ? (
+                      destinationPlan.original.accountSource !== 'none' ? (
+                        <div
+                          data-testid="refund-destination-summary"
+                          className="p-4 sm:p-5 bg-[#F4F3EF] border border-[#141413] rounded-none space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#156E3F]">
+                              Tujuan Refund Otomatis (Metode Bayar Awal)
+                            </span>
+                            <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-[#D4FF2A] text-[#141413] border border-[#141413]">
+                              Terisi Otomatis
+                            </span>
+                          </div>
+                          <div className="space-y-1 text-sm">
+                            <p className="font-bold text-[#141413] m-0">
+                              {destinationPlan.original.bankName}
+                            </p>
+                            <p className="font-mono font-semibold text-[#141413] m-0 tabular-nums">
+                              {originalAccount}
+                            </p>
+                            <p className="text-xs text-[#52514D] m-0">
+                              a.n. {originalHolder}
+                            </p>
+                          </div>
+                          <div className="pt-2 border-t border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-[#52514D]">Cukup masukkan OTP 6-digit di atas untuk melanjutkan.</span>
+                            <button
+                              type="button"
+                              data-testid="refund-mode-other"
+                              onClick={() => switchRefundMode('other')}
+                              className="min-h-[44px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+                            >
+                              Gunakan rekening lain
+                            </button>
+                          </div>
                         </div>
-                        <div className="space-y-1 text-sm">
-                          <p className="font-bold text-[#141413] m-0">
-                            {paymentHint.paymentMethodLabel || bankName}
-                          </p>
-                          <p className="font-mono font-semibold text-[#141413] m-0 tabular-nums">
-                            {paymentHint.paymentAccount}
-                          </p>
-                          <p className="text-xs text-[#52514D] m-0">
-                            a.n. {paymentHint.paymentAccountHolder || accountHolder}
-                          </p>
+                      ) : (
+                        <div className="p-4 sm:p-5 bg-[#F4F3EF] border border-[#141413] rounded-none space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#141413]">
+                                Metode Bayar Awal:
+                              </span>
+                              <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#D4FF2A] text-[#141413] border border-[#141413]">
+                                {destinationPlan.original.bankName}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="refund-mode-other"
+                              onClick={() => switchRefundMode('other')}
+                              className="min-h-[44px] text-xs font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+                            >
+                              Gunakan rekening lain
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                              <label htmlFor={accountNoId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                                Nomor {destinationPlan.original.bankName} yang dipakai membayar <span className="text-[#C81E1E]">*</span>
+                              </label>
+                              <div className="relative">
+                                <CreditCard className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
+                                <input
+                                  ref={accountInputRef}
+                                  id={accountNoId}
+                                  data-testid="refund-account-input"
+                                  type="tel"
+                                  inputMode="numeric"
+                                  required
+                                  placeholder="Contoh: 081234567890"
+                                  value={originalAccount}
+                                  onChange={(e) => setOriginalAccount(e.target.value)}
+                                  className={`${fieldInputLight} pl-10 font-mono`}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label htmlFor={accountHolderId} className="block text-xs font-bold uppercase tracking-wider text-[#141413]">
+                                Nama Pemilik Akun <span className="text-[#C81E1E]">*</span>
+                              </label>
+                              <div className="relative">
+                                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
+                                <input
+                                  id={accountHolderId}
+                                  data-testid="refund-holder-input"
+                                  type="text"
+                                  required
+                                  placeholder="Nama sesuai akun e-wallet"
+                                  value={originalHolder}
+                                  onChange={(e) => setOriginalHolder(e.target.value)}
+                                  className={`${fieldInputLight} pl-10`}
+                                />
+                              </div>
+                            </div>
+                          </div>
                         </div>
-                        <div className="pt-2 border-t border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="text-[#52514D]">Cukup masukkan OTP 6-digit di atas untuk melanjutkan.</span>
-                          <button
-                            type="button"
-                            onClick={() => setUseOriginalPaymentMethod(false)}
-                            className="min-h-[36px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
-                          >
-                            Gunakan rekening lain
-                          </button>
-                        </div>
-                      </div>
+                      )
                     ) : (
                       <>
-                        {paymentHint?.canAutoFillFromPayment && (
+                        {destinationPlan?.original.available && (
                           <div className="p-3 bg-[#F4F3EF] border border-[#DFDDD6] flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="text-[#52514D]">
-                              Pembayaran awal menggunakan {paymentHint.paymentMethodLabel} ({maskPaymentAccount(paymentHint.paymentAccount)}).
+                              Pembayaran awal menggunakan {destinationPlan.original.bankName}.
                             </span>
                             <button
                               type="button"
-                              onClick={() => setUseOriginalPaymentMethod(true)}
-                              className="min-h-[36px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
+                              data-testid="refund-mode-original"
+                              onClick={() => switchRefundMode('original')}
+                              className="min-h-[44px] font-bold text-[#141413] underline hover:opacity-80 bg-transparent border-none p-0"
                             >
-                              Pakai Metode Awal
+                              Pakai metode bayar awal ({destinationPlan.original.bankName})
                             </button>
                           </div>
                         )}
 
-                        {!paymentHint?.canAutoFillFromPayment && paymentHint?.paymentMethodLabel && (
+                        {!destinationPlan?.original.available && paymentHint?.paymentMethod && (
                           <div className="p-3 bg-[#F4F3EF] border border-[#DFDDD6] text-xs text-[#52514D] leading-relaxed">
-                            Pesanan awal dibayar melalui <strong className="text-[#141413]">{paymentHint.paymentMethodLabel}</strong>.
+                            Pesanan awal dibayar melalui{' '}
+                            <strong className="text-[#141413]">
+                              {describePaymentMethod(paymentHint.paymentMethod, 'ISSUED')}
+                            </strong>.
                             {paymentHint.defaultBankName
-                              ? ` Bank tujuan telah dipilih otomatis ke ${paymentHint.defaultBankName}, silakan lengkapi nomor rekening Anda.`
+                              ? ` Bank tujuan telah disarankan ke ${paymentHint.defaultBankName}, silakan lengkapi atau ubah sesuai kebutuhan Anda.`
                               : ' Silakan lengkapi tujuan pengembalian dana Anda di bawah.'}
                           </div>
                         )}
@@ -430,9 +587,9 @@ const RefundPageContent: React.FC = () => {
                               <button
                                 key={bp.code}
                                 type="button"
-                                onClick={() => setBankName(bp.name)}
+                                onClick={() => setOtherBankName(bp.name)}
                                 className={`min-h-[44px] py-2 px-3 text-xs font-bold border rounded-none transition-colors text-center ${
-                                  bankName === bp.name
+                                  otherBankName === bp.name
                                     ? 'border-[#141413] bg-[#D4FF2A] text-[#141413]'
                                     : 'border-[#DFDDD6] bg-[#F4F3EF] text-[#141413] hover:border-[#141413]'
                                 }`}
@@ -447,8 +604,8 @@ const RefundPageContent: React.FC = () => {
                             type="text"
                             required
                             placeholder="Atau tuliskan nama bank lain (Contoh: Bank Danamon)"
-                            value={bankName}
-                            onChange={(e) => setBankName(e.target.value)}
+                            value={otherBankName}
+                            onChange={(e) => setOtherBankName(e.target.value)}
                             className={fieldInputLight}
                           />
                         </div>
@@ -461,12 +618,15 @@ const RefundPageContent: React.FC = () => {
                             <div className="relative">
                               <CreditCard className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
                               <input
+                                ref={accountInputRef}
                                 id={accountNoId}
+                                data-testid="refund-account-input"
                                 type="text"
+                                inputMode="numeric"
                                 required
                                 placeholder="1234567890"
-                                value={accountNumber}
-                                onChange={(e) => setAccountNumber(e.target.value)}
+                                value={otherAccount}
+                                onChange={(e) => setOtherAccount(e.target.value)}
                                 className={`${fieldInputLight} pl-10 font-mono`}
                               />
                             </div>
@@ -480,11 +640,12 @@ const RefundPageContent: React.FC = () => {
                               <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6E6D68] pointer-events-none" strokeWidth={1.8} aria-hidden="true" />
                               <input
                                 id={accountHolderId}
+                                data-testid="refund-holder-input"
                                 type="text"
                                 required
                                 placeholder="Nama sesuai rekening"
-                                value={accountHolder}
-                                onChange={(e) => setAccountHolder(e.target.value)}
+                                value={otherHolder}
+                                onChange={(e) => setOtherHolder(e.target.value)}
                                 className={`${fieldInputLight} pl-10`}
                               />
                             </div>
@@ -552,7 +713,7 @@ const RefundPageContent: React.FC = () => {
                         </span>
                       </div>
 
-                      <div className="space-y-2.5 pt-1">
+                      <div data-testid="refund-destination-summary" className="space-y-2.5 pt-1">
                         <div className="flex justify-between gap-4">
                           <span className="text-[#52514D]">Kode Pesanan</span>
                           <span className="text-[#141413] font-mono font-bold">{submittedData.orderCode}</span>
@@ -563,7 +724,7 @@ const RefundPageContent: React.FC = () => {
                         </div>
                         <div className="flex justify-between gap-4">
                           <span className="text-[#52514D]">Nomor Rekening</span>
-                          <span className="text-[#141413] font-mono">{submittedData.accountNumber}</span>
+                          <span className="text-[#141413] font-mono">{maskPaymentAccount(submittedData.accountNumber)}</span>
                         </div>
                         <div className="flex justify-between gap-4">
                           <span className="text-[#52514D]">Atas Nama Rekening</span>
@@ -575,7 +736,16 @@ const RefundPageContent: React.FC = () => {
                     <div className="pt-2 flex flex-col sm:flex-row gap-3">
                       <button
                         type="button"
-                        onClick={() => { setStep(1); setSubmittedData(null); setOrderCode(''); setUserEmail(''); setOtpCode(''); }}
+                        onClick={() => {
+                          setStep(1);
+                          setSubmittedData(null);
+                          setOrderCode('');
+                          setUserEmail('');
+                          setOtpCode('');
+                          setReason('');
+                          setErrorMsg(null);
+                          setSuccessMsg(null);
+                        }}
                         className="min-h-[46px] bg-white border border-[#141413] text-[#141413] hover:bg-[#EAE8E1] font-bold uppercase tracking-wider py-3 px-6 text-xs transition-colors rounded-none"
                       >
                         Ajukan Refund Lain
