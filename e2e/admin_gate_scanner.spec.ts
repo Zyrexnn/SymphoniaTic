@@ -56,6 +56,13 @@ test('petugas can login, enable gate bypass, check in a ticket, and see duplicat
   const orderCode: string = orderBody.data.orderCode;
   expect(orderCode).toMatch(/^SYM-/);
 
+  if (String(orderBody.data.status || '').toUpperCase() === 'PENDING_PAYMENT') {
+    const settleRes = await request.post(`${API_BASE}/orders/${orderCode}/sandbox-simulate`, {
+      data: { action: 'settlement' },
+    });
+    expect(settleRes.ok()).toBeTruthy();
+  }
+
   await page.goto('/admin');
 
   await page.getByLabel('Username Staf').fill('petugas');

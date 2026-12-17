@@ -452,3 +452,24 @@ test('unknown routes render custom 404 page', async ({ page }) => {
   expect(res?.status()).toBe(404);
   await expect(page.getByText('Halaman Tidak Ditemukan')).toBeVisible();
 });
+
+test('empty events catalog uses dynamic current year and timeless schedule copy', async ({ page }) => {
+  const currentYear = String(new Date().getFullYear());
+  await page.route('**/api/v1/events', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, message: 'OK', data: [] }),
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByText('Jadwal Segera Diumumkan')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(`Musim ${currentYear}`)).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('18 April 2027');
+  await expect(page.locator('body')).not.toContainText('Standar jam panggung konser simfoni malam');
+
+  await page.goto('/events');
+  await expect(page.getByText(`Katalog Musim ${currentYear}`)).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('body')).not.toContainText('Katalog Musim 2026-2027');
+});
