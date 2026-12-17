@@ -175,6 +175,21 @@ const EventsPageContent: React.FC = () => {
   const hasCriteria = query.trim() !== '' || activeFilter !== 'SEMUA';
   const venueCount = new Set(sourceEvents.map((e) => e.venue)).size;
   const seasonMin = sourceEvents.length ? Math.min(...sourceEvents.map(getLowestPrice)) : 0;
+  const seasonLabel = useMemo(() => {
+    const years = Array.from(
+      new Set(
+        sourceEvents
+          .map((e) => {
+            const match = String(e.date || '').match(/\b(20\d{2})\b/);
+            return match ? Number(match[1]) : null;
+          })
+          .filter((y): y is number => y !== null)
+      )
+    ).sort((a, b) => a - b);
+    if (years.length === 0) return String(new Date().getFullYear());
+    if (years.length === 1) return String(years[0]);
+    return `${years[0]}-${years[years.length - 1]}`;
+  }, [sourceEvents]);
 
   const featuredMeta: { label: string; value: string }[] = [];
   if (featured) {
@@ -193,7 +208,7 @@ const EventsPageContent: React.FC = () => {
             <div className="lg:col-span-7 max-w-[720px]">
               <p className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-[#141413] m-0">
                 <span className="inline-block w-1.5 h-1.5 bg-[#141413]" aria-hidden="true" />
-                <span>Katalog Musim 2026-2027</span>
+                <span>Katalog Musim {seasonLabel}</span>
               </p>
               <h1 className="mt-3 font-display text-[clamp(36px,5.4vw,64px)] leading-[0.95] font-extrabold tracking-[-0.04em] text-[#141413] m-0">
                 Temukan Konser &amp; Pertunjukan Musik Pilihan

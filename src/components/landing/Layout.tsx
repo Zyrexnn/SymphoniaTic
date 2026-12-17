@@ -12,9 +12,9 @@ interface HeroProps {
 
 export const Hero: React.FC<HeroProps> = ({ featuredEvent, isLoading = false, onBuyTicket }) => {
   const parsed = featuredEvent ? parseDate(featuredEvent.date) : null;
-  const heroDay = parsed?.day || '18';
-  const heroMonth = parsed?.month || 'APR';
-  const heroYear = parsed?.year || '2027';
+  const heroDay = parsed?.day || '--';
+  const heroMonth = parsed?.month || 'TBD';
+  const heroYear = parsed?.year || String(new Date().getFullYear());
 
   return (
     <main className="relative bg-[#141413] text-[#F4F3EF] pt-[64px] border-b border-[#141413] overflow-hidden">
@@ -127,7 +127,7 @@ export const Hero: React.FC<HeroProps> = ({ featuredEvent, isLoading = false, on
                 <span className="h-3.5 w-28 bg-white/15 animate-pulse inline-block" aria-hidden="true" />
               ) : (
                 <span className="truncate font-medium">
-                  {featuredEvent?.date || '18 April 2027'}
+                  {featuredEvent?.date || 'Jadwal Segera Diumumkan'}
                 </span>
               )}
             </div>
@@ -137,7 +137,7 @@ export const Hero: React.FC<HeroProps> = ({ featuredEvent, isLoading = false, on
                 {isLoading ? (
                   <span className="h-3.5 w-20 bg-white/15 animate-pulse inline-block" aria-hidden="true" />
                 ) : (
-                  <span className="font-medium">{featuredEvent?.time || '19:30 WIB'}</span>
+                  <span className="font-medium">{featuredEvent?.time || 'Sesuai Jadwal'}</span>
                 )}
               </span>
               <a

@@ -24,6 +24,7 @@ import { SectionHeading } from './SectionHeading';
 import { ConcertCard } from './ConcertCard';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { SeatingPlanVisualizer, getCategoryTierMap } from './SeatingPlanVisualizer';
+import { calculateDefaultOpenGate } from '@/lib/timeUtils';
 
 interface Props {
   eventId: string;
@@ -789,8 +790,14 @@ const ConcertDetailContent: React.FC<Props> = ({ eventId }) => {
             {(event.rundown && event.rundown.length > 0
               ? event.rundown
               : [
-                  { time: event.openGate || '18:30 WIB', activity: 'Registrasi QR & Pembukaan Pintu Aula' },
-                  { time: event.time || '19:30 WIB', activity: `Pertunjukan Utama: ${event.title}` },
+                  {
+                    time: event.openGate || calculateDefaultOpenGate(event.time) || 'Sesuai Jadwal',
+                    activity: 'Registrasi QR & Pembukaan Pintu Aula',
+                  },
+                  {
+                    time: event.time || 'Sesuai Jadwal',
+                    activity: `Pertunjukan Utama: ${event.title}`,
+                  },
                 ]
             ).map((item, idx) => (
               <div

@@ -4,7 +4,7 @@ import { Reveal } from './Reveal';
 
 const HERO_IMAGE = '/images/venues/aula-simfonia.jpg';
 
-const META = ['Classical Music', 'Concert Guide', '2026-2027'];
+const META = ['Classical Music', 'Concert Guide', String(new Date().getFullYear())];
 
 export const EducationHero: React.FC = () => {
   return (

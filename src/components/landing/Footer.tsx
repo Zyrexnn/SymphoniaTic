@@ -34,10 +34,10 @@ export const Footer: React.FC = () => {
             </span>
             <div className="mt-6 lg:mt-0">
               <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-[-0.04em] leading-none tabular-nums m-0">
-                19:30 WIB
+                Musim {new Date().getFullYear()}
               </p>
               <p className="text-xs font-medium text-[#141413]/80 mt-1.5 mb-0">
-                Standar jam panggung konser simfoni malam
+                Cek jadwal dan jam open gate langsung pada E-Ticket Anda
               </p>
             </div>
           </div>
