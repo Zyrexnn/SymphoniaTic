@@ -80,6 +80,16 @@ test('user can browse concerts, pick a seat, pay via Midtrans Snap flow, and ope
   await expect(proceedButton).toBeEnabled({ timeout: 10000 });
   await proceedButton.click();
 
+  await expect(page.getByText('Periksa Ringkasan Sebelum Bayar')).toBeVisible({ timeout: 10000 });
+  const confirmOrderButton = page.getByRole('button', { name: /Ya, Buat Pesanan & Bayar/i });
+  await expect(confirmOrderButton).toBeEnabled();
+  await confirmOrderButton.click();
+
+  await expect(page.getByText('Pembayaran Terkonfirmasi')).toBeVisible({ timeout: 15000 });
+  const viewTicketButton = page.getByRole('button', { name: /Lihat E-Ticket Saya/i });
+  await expect(viewTicketButton).toBeVisible();
+  await viewTicketButton.click();
+
   await expect(page.getByText('Tiket Berhasil Diterbitkan')).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('BCA Virtual Account')).toBeVisible();
 
