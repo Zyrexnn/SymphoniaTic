@@ -30,6 +30,26 @@ export function isMidtransSandboxMode(): boolean {
   }
 }
 
+export function resolveSandboxSimulationFlag(
+  isProductionEnv?: string,
+  allowSimulationEnv?: string
+): boolean {
+  const isProd = String(isProductionEnv || '').trim().toLowerCase() === 'true';
+  if (isProd) return false;
+  return String(allowSimulationEnv || '').trim().toLowerCase() === 'true';
+}
+
+export function canUseSandboxSimulation(): boolean {
+  try {
+    return resolveSandboxSimulationFlag(
+      import.meta.env.PUBLIC_MIDTRANS_IS_PRODUCTION,
+      import.meta.env.PUBLIC_ALLOW_SANDBOX_SIMULATION
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function hideMidtransSnapPopup(): void {
   if (typeof window !== 'undefined' && typeof window.snap?.hide === 'function') {
     try {
